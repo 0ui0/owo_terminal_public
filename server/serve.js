@@ -34,7 +34,11 @@ const init = async (config) => {
   await fs.ensureDir(pathLib.join(userData, "usrCall"))
   await fs.ensureDir(pathLib.resolve("../aiWork"))
   tempPath.get("aiTmp") // 启动时自动初始化并确保实例专属的 temp/aiTmp 临时脚本目录存在
+  tempPath.getUserAppsDir() // 启动时自动初始化并确保 owo_data/apps 外部应用目录存在
   tempPath.getUserPlansDir() // 启动时自动初始化并确保 owo_data/plans 计划书目录存在
+  tempPath.getUserSkillsDir() // 启动时自动初始化并确保 owo_data/skills 技能目录存在
+  tempPath.getUserVmDir() // 启动时自动初始化并确保 owo_data/vm 微虚拟机目录存在
+  tempPath.getAppDataDir() // 启动时自动初始化并确保 owo_data/appData 目录存在
 
 
   const serverOpts = (usePort) => ({
@@ -110,13 +114,17 @@ const init = async (config) => {
     await db.init()
     server.db = db
 
-    // 修补旧数据：ai_aiList 模型缺 id 的补 uuid（id 由系统分配）
+    // 修补旧数据：ai_aiList 模型缺 id 的补 uuid，缺 contextWindow 的补默认 1000000
     try {
       const row = await db.tb_options.findOne({ where: { key: "ai_aiList" } })
       if (row && Array.isArray(row.value)) {
-        row.value = row.value.map(m => m.id ? m : { ...m, id: crypto.randomUUID() })
+        row.value = row.value.map(m => ({
+          ...m,
+          id: m.id ? m.id : crypto.randomUUID(),
+          contextWindow: m.contextWindow ? m.contextWindow : 1000000
+        }))
         await row.save()
-        console.log("[Patch] ai_aiList 已为缺失 id 的模型补齐 uuid")
+        console.log("[Patch] ai_aiList 已为模型补齐 uuid 与 contextWindow")
       }
     } catch (e) { console.error("[Patch] ai_aiList:", e) }
 

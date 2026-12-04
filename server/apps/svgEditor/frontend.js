@@ -38,7 +38,10 @@ export default ({ appId, m, Notice, Box, Tag, getColor, Tip, Menu, commonData, c
       const done = async (res) => {
         if (trackerId) {
           try {
-            await tools.settingData.fnCall("browserDispatchResponse", [trackerId, res]);
+            await tools.settingData.fnCall("appDispatch", [appId, "resolveDispatch", {
+              trackerId,
+              res
+            }]);
           } catch (err) {
             console.error("【svgEditor】回传 Tracker 结果失败:", err);
           }

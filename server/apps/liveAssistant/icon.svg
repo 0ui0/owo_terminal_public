@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="liveBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff5e7e"/>
+      <stop offset="55%" stop-color="#ff3b6b"/>
+      <stop offset="100%" stop-color="#c82878"/>
+    </linearGradient>
+    <linearGradient id="liveGlow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#ffe6ef" stop-opacity="0.92"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#liveBg)"/>
+  <path d="M36 42 C24 54 24 74 36 86" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="6" stroke-linecap="round"/>
+  <path d="M92 42 C104 54 104 74 92 86" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="6" stroke-linecap="round"/>
+  <path d="M23 31 C6 49 6 79 23 97" fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M105 31 C122 49 122 79 105 97" fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="5.5" stroke-linecap="round"/>
+  <rect x="44" y="42" width="40" height="44" rx="14" fill="url(#liveGlow)"/>
+  <polygon points="58,54 74,64 58,74" fill="#ff3b6b"/>
+  <circle cx="96" cy="28" r="7" fill="#ffe169"/>
+</svg>

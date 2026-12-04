@@ -1,67 +1,115 @@
 import sessionManagerData from "./sessionManagerData.js"
 
-export default ({ appId, m, Notice, ioSocket, commonData, chatData, settingData, Box, Tag, iconPark, getColor, AutoForm, FormItem, ChatToolSelect, trs }) => {
+export default ({
+  appId,
+  m,
+  Notice,
+  ioSocket,
+  commonData,
+  chatData,
+  settingData,
+  Box,
+  Tag,
+  iconTag,
+  iconPark,
+  getColor,
+  getSize,
+  AutoForm,
+  FormItem,
+  ChatToolSelect,
+  trs
+}) => {
   // === State ===
   let sessionList = []
-  let isLoading = false
-  let hoverId = null
-  let pollTimer = null
-  let containerWidth = window.innerWidth
-  let observer = null
+  let isLoadingBool = false
+  let pollTimerNum = 0
+  let containerWidthNum = window.innerWidth
+  let resizeObserverObj = null
 
   // === Actions ===
-  const fetchList = async (silent = false) => {
-    if (!silent) isLoading = true
+  const fetchList = async (silentBool = false) => {
+    if (!silentBool) {
+      isLoadingBool = true
+    }
     m.redraw()
     try {
-      const res = await settingData.fnCall("appDispatch", [appId, "list", {}])
-      if (res.ok) {
-        sessionList = res.data
+      const resObj = await settingData.fnCall("appDispatch", [
+        appId,
+        "list",
+        {}
+      ])
+      if (resObj.ok) {
+        sessionList = resObj.data
       }
-    } catch (e) {
-      console.error(e)
+    } catch (err) {
+      console.error("[sessionManager] 获取会话列表失败:", err)
     } finally {
-      isLoading = false
+      isLoadingBool = false
       m.redraw()
     }
   }
 
-  const showSession = async (listId) => {
+  const showSession = async (listIdNum) => {
     try {
-      const res = await settingData.fnCall("appDispatch", [appId, "show", { listId }])
-      if (res.ok) {
-        //Notice.launch({ msg: res.msg, color: "green" })
-      } else {
-        Notice.launch({ msg: res.msg, color: "red" })
+      const resObj = await settingData.fnCall("appDispatch", [
+        appId,
+        "show",
+        {
+          listId: listIdNum
+        }
+      ])
+      if (!resObj.ok) {
+        Notice.launch({
+          msg: resObj.msg,
+          color: "red"
+        })
       }
-    } catch (e) {
-      console.error(e)
+    } catch (err) {
+      console.error("[sessionManager] 唤起会话窗口失败:", err)
     }
   }
 
   // 关闭指定 listId 的会话窗口（若已打开）
-  const closeAgentWindow = (listId) => {
-    Notice.closeTab("agent_" + listId)
+  const closeAgentWindow = (listIdNum) => {
+    Notice.closeTab("agent_" + listIdNum)
   }
 
-  const delSession = async (listId, name) => {
+  const delSession = async (listIdNum, nameStr) => {
     Notice.launch({
-      tip: "删除会话",
+      tip: trs("会话管理器/弹窗/删除标题", {
+        cn: "删除会话",
+        en: "Delete Session"
+      }),
       appType: "sessionManager",
       icon: "icon.svg",
-      msg: `确定要删除会话「${name}」(ID: ${listId}) 吗？\n该会话的全部消息将被永久清除，且不可恢复！`,
+      msg: trs("会话管理器/弹窗/删除确认", {
+        cn: `确定要删除会话「${nameStr}」(ID: ${listIdNum}) 吗？\n该会话的全部消息将被永久清除，且不可恢复！`,
+        en: `Delete session "${nameStr}" (ID: ${listIdNum})?\nAll messages in this session will be permanently removed and cannot be recovered.`
+      }),
       confirm: async () => {
         try {
-          const res = await settingData.fnCall("appDispatch", [appId, "del", { listId }])
-          if (res.ok) {
-            Notice.launch({ msg: res.msg, color: "green" })
-            closeAgentWindow(listId)
+          const resObj = await settingData.fnCall("appDispatch", [
+            appId,
+            "del",
+            {
+              listId: listIdNum
+            }
+          ])
+          if (resObj.ok) {
+            Notice.launch({
+              msg: resObj.msg,
+              color: "green"
+            })
+            closeAgentWindow(listIdNum)
             await fetchList(true)
           } else {
-            Notice.launch({ msg: res.msg, color: "red" })
+            Notice.launch({
+              msg: resObj.msg,
+              color: "red"
+            })
           }
-        } catch (e) {
-          console.error(e)
+        } catch (err) {
+          console.error("[sessionManager] 删除会话失败:", err)
         }
       }
     })
@@ -584,235 +632,530 @@ export default ({ appId, m, Notice, ioSocket, commonData, chatData, settingData,
   init()
 
   // === Render Helpers ===
-  const StatusBadge = (running) => {
-    const badgeColor = running ? "green_1" : "pink_1"
-    return m(Tag, {
-      color: badgeColor,
-      styleExt: {
-        display: "inline-flex",
-        alignItems: "center",
-        gap: "0.4rem",
-        fontSize: "1.0rem",
-        margin: "0"
-      }
-    }, [
-      m("", {
-        style: {
-          width: "0.5rem",
-          height: "0.5rem",
-          borderRadius: "50%",
-          background: getColor(badgeColor).front,
-          boxShadow: running ? `0 0 0.4rem ${getColor(badgeColor).front}` : "none"
-        }
-      }),
-      running ? "运行中" : "已停止"
-    ])
-  }
+  const SessionCard = (sessionObj, isNarrowBool) => {
+    const isMainBool = sessionObj.listId === 0
+    const avatarColorStr = isMainBool ? "main" : "gray_2"
+    const statusDotColorStr = sessionObj.running ? "green_1" : "pink_1"
 
-  const SessionCard = (session, isMob) => {
-    const isHovered = hoverId === session.listId
-
-    const contentArea = m("", {
-      style: {
-        display: "flex",
-        alignItems: "center",
-        flex: 1,
-        minWidth: 0,
-        marginBottom: isMob ? "1.0rem" : "0rem"
-      }
-    }, [
-      // Graphic (Avatar)
-      m("", {
+    return m(
+      Box,
+      {
+        key: sessionObj.listId,
+        color: "gray_3",
+        isBlock: true,
+        hasShadow: true,
         style: {
-          width: "4.0rem",
-          height: "4.0rem",
-          borderRadius: "1.0rem",
+          margin: `${getSize(0)}rem`,
+          padding: `${getSize(3)}rem`,
+          borderRadius: `${getSize(8)}rem`,
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          marginRight: "1.2rem",
-          boxShadow: "0 0.4rem 1.0rem rgba(0,0,0,0.2)",
-          background: `linear-gradient(135deg, ${getColor("main").back}, ${getColor("main").front}44)`,
-          overflow: "hidden"
+          flexDirection: isNarrowBool ? "column" : "row",
+          alignItems: isNarrowBool ? "stretch" : "center",
+          gap: `${getSize(3)}rem`
         }
-      }, m.trust(iconPark.getIcon("RobotOne", { size: "2.4rem", fill: getColor("main").front }))),
-      // Identity
-      m("", { style: { flex: 1, minWidth: 0 } }, [
-        m("", {
-          style: {
-            fontSize: "1.3rem",
-            fontWeight: "600",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }
-        }, session.name),
-        m("", {
-          style: {
-            display: "flex",
-            alignItems: "center",
-            gap: "1.0rem",
-            marginTop: "0.4rem",
-            flexWrap: "wrap"
-          }
-        }, [
-          m("span", {
-            style: {
-              fontSize: "1.1rem",
-              opacity: 0.6
-            }
-          }, `ID: ${session.listId}`),
-          session.parentName
-            ? m("span", {
-              style: {
-                fontSize: "1.1rem",
-                opacity: 0.6
-              }
-            }, `← ${session.parentName}`)
-            : null,
-          StatusBadge(session.running)
-        ])
-      ])
-    ])
-
-    const toolsetArea = m("", {
-      style: {
-        display: "flex",
-        justifyContent: isMob ? "flex-end" : "flex-start",
-        gap: "1.0rem"
-      }
-    }, [
-      // 配置初始工具底座（设置齿轮图标，合法存在于 iconPark.js）
-      m(Tag, {
-        isBtn: true,
-        color: "yellow_1",
-        onclick: () => openEditForm(session.listId)
-      }, m.trust(iconPark.getIcon("SettingTwo", { fill: getColor("yellow_1").front, size: "1.2rem" }))),
-
-      // 唤起会话窗口
-      m(Tag, {
-        isBtn: true,
-        color: "green_1",
-        onclick: () => showSession(session.listId)
-      }, m.trust(iconPark.getIcon("PreviewOpen", { fill: getColor("green_1").front, size: "1.2rem" }))),
-
-      // 删除会话（主会话 listId: 0 不可删除，不渲染删除按钮）
-      session.listId !== 0 ? m(Tag, {
-        isBtn: true,
-        color: "pink_1",
-        onclick: () => delSession(session.listId, session.name)
-      }, m.trust(iconPark.getIcon("Close", { fill: getColor("pink_1").front, size: "1.2rem" }))) : null
-    ])
-
-    return m(Box, {
-      key: session.listId,
-      color: "gray_3",
-      isBlock: true,
-      ext: {
-        onmouseenter: () => { hoverId = session.listId },
-        onmouseleave: () => { hoverId = null }
       },
-      style: {
-        display: "flex",
-        flexDirection: isMob ? "column" : "row",
-        alignItems: isMob ? "stretch" : "center",
-        opacity: isHovered ? 1 : 0.85,
-        transition: "all 0.25s ease",
-        transform: isHovered ? "translateY(-0.1rem)" : "none",
-      }
-    }, [contentArea, toolsetArea])
+      [
+        // 左侧：40px 同心圆头像 + 两行精炼信息
+        m(
+          "",
+          {
+            style: {
+              display: "flex",
+              alignItems: "center",
+              gap: `${getSize(3)}rem`,
+              flex: 1,
+              minWidth: 0
+            }
+          },
+          [
+            m(
+              "",
+              {
+                style: {
+                  width: `${getSize(10)}rem`,
+                  height: `${getSize(10)}rem`,
+                  borderRadius: "50%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  background: getColor(avatarColorStr).back,
+                  color: getColor(avatarColorStr).front
+                }
+              },
+              m.trust(
+                iconPark.getIcon("RobotOne", {
+                  size: `${getSize(5)}rem`,
+                  fill: getColor(avatarColorStr).front
+                })
+              )
+            ),
+            m(
+              "",
+              {
+                style: {
+                  flex: 1,
+                  minWidth: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: `${getSize(0.5)}rem`
+                }
+              },
+              [
+                m(
+                  "",
+                  {
+                    style: {
+                      lineHeight: `${getSize(5)}rem`,
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis"
+                    }
+                  },
+                  sessionObj.name
+                ),
+                m(
+                  "",
+                  {
+                    style: {
+                      display: "flex",
+                      alignItems: "center",
+                      gap: `${getSize(1.5)}rem`,
+                      fontSize: `${getSize(3)}rem`,
+                      lineHeight: `${getSize(4)}rem`,
+                      flexWrap: "wrap"
+                    }
+                  },
+                  [
+                    m(
+                      "",
+                      {
+                        style: {
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: `${getSize(1)}rem`
+                        }
+                      },
+                      [
+                        m(
+                          "",
+                          {
+                            style: {
+                              width: `${getSize(1.5)}rem`,
+                              height: `${getSize(1.5)}rem`,
+                              borderRadius: "50%",
+                              background: getColor(statusDotColorStr).back,
+                              flexShrink: 0
+                            }
+                          }
+                        ),
+                        m(
+                          "span",
+                          {
+                            style: {
+                              opacity: 0.78
+                            }
+                          },
+                          sessionObj.running
+                            ? trs("会话管理器/状态/运行中", {
+                                cn: "运行中",
+                                en: "Running"
+                              })
+                            : trs("会话管理器/状态/已停止", {
+                                cn: "已停止",
+                                en: "Stopped"
+                              })
+                        )
+                      ]
+                    ),
+                    sessionObj.replying
+                      ? m(
+                          "",
+                          {
+                            style: {
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: `${getSize(1)}rem`
+                            }
+                          },
+                          [
+                            m(
+                              "",
+                              {
+                                style: {
+                                  width: `${getSize(1.5)}rem`,
+                                  height: `${getSize(1.5)}rem`,
+                                  borderRadius: "50%",
+                                  background: getColor("blue_1").back,
+                                  flexShrink: 0
+                                }
+                              }
+                            ),
+                            m(
+                              "span",
+                              {
+                                style: {
+                                  opacity: 0.78
+                                }
+                              },
+                              trs("会话管理器/状态/回复中", {
+                                cn: "回复中",
+                                en: "Replying"
+                              })
+                            )
+                          ]
+                        )
+                      : null,
+                    m(
+                      "span",
+                      {
+                        style: {
+                          opacity: 0.55
+                        }
+                      },
+                      `· #${sessionObj.listId}`
+                    ),
+                    sessionObj.parentName && !isMainBool
+                      ? m(
+                          "span",
+                          {
+                            style: {
+                              opacity: 0.55,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis"
+                            }
+                          },
+                          `· ${sessionObj.parentName}`
+                        )
+                      : null
+                  ]
+                )
+              ]
+            )
+          ]
+        ),
+
+        // 右侧：等高 32px 操作组（main 主操作胶囊 + gray_2 中性圆形次操作）
+        m(
+          "",
+          {
+            style: {
+              display: "flex",
+              alignItems: "center",
+              justifyContent: isNarrowBool ? "flex-end" : "flex-start",
+              gap: `${getSize(1)}rem`,
+              flexShrink: 0
+            }
+          },
+          [
+            m(
+              iconTag,
+              {
+                iconName: "PreviewOpen",
+                isBtn: true,
+                bgColor: getColor("main").back,
+                fgColor: getColor("main").front,
+                iconConfig: {
+                  size: `${getSize(4)}rem`
+                },
+                styleExt: {
+                  margin: `${getSize(0)}rem`,
+                  marginLeft: `${getSize(0)}rem`,
+                  marginRight: `${getSize(0)}rem`,
+                  padding: `${getSize(1.5)}rem ${getSize(3)}rem`,
+                  lineHeight: `${getSize(5)}rem`
+                },
+                ext: {
+                  title: trs("会话管理器/按钮/打开窗口", {
+                    cn: "打开会话窗口",
+                    en: "Open Session Window"
+                  }),
+                  onclick: () => showSession(sessionObj.listId)
+                }
+              },
+              [
+                trs("会话管理器/按钮/打开", {
+                  cn: "打开",
+                  en: "Open"
+                })
+              ]
+            ),
+            m(
+              Box,
+              {
+                isBtn: true,
+                color: "gray_2",
+                style: {
+                  margin: `${getSize(0)}rem`,
+                  padding: `${getSize(0)}rem`,
+                  width: `${getSize(8)}rem`,
+                  height: `${getSize(8)}rem`,
+                  borderRadius: "50%",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center"
+                },
+                ext: {
+                  title: trs("会话管理器/按钮/配置工具", {
+                    cn: "配置初始工具",
+                    en: "Configure Default Tools"
+                  }),
+                  onclick: () => openEditForm(sessionObj.listId)
+                }
+              },
+              m.trust(
+                iconPark.getIcon("SettingTwo", {
+                  fill: getColor("gray_2").front,
+                  size: `${getSize(4)}rem`
+                })
+              )
+            ),
+            !isMainBool
+              ? m(
+                  Box,
+                  {
+                    isBtn: true,
+                    color: "gray_2",
+                    style: {
+                      margin: `${getSize(0)}rem`,
+                      padding: `${getSize(0)}rem`,
+                      width: `${getSize(8)}rem`,
+                      height: `${getSize(8)}rem`,
+                      borderRadius: "50%",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center"
+                    },
+                    ext: {
+                      title: trs("会话管理器/按钮/删除会话", {
+                        cn: "删除会话",
+                        en: "Delete Session"
+                      }),
+                      onclick: () => delSession(sessionObj.listId, sessionObj.name)
+                    }
+                  },
+                  m.trust(
+                    iconPark.getIcon("Delete", {
+                      fill: getColor("gray_2").front,
+                      size: `${getSize(4)}rem`
+                    })
+                  )
+                )
+              : null
+          ]
+        )
+      ]
+    )
   }
 
   return {
     oninit(vnode) {
-      // 动态向窗口标题栏追加刷新按钮
-      const config = vnode.attrs.noticeConfig
-      if (config) {
-        if (!config.headerButtons) config.headerButtons = []
-        const hasRefresh = config.headerButtons.some(b => b.id === "session_manager_refresh")
-        if (!hasRefresh) {
-          config.headerButtons.push({
+      // 动态向窗口标题栏追加刷新按钮（严格成对使用 green_1 配色）
+      const configObj = vnode.attrs.noticeConfig
+      if (configObj) {
+        if (!configObj.headerButtons) {
+          configObj.headerButtons = []
+        }
+        const hasRefreshBool = configObj.headerButtons.some((btnObj) => btnObj.id === "session_manager_refresh")
+        if (!hasRefreshBool) {
+          configObj.headerButtons.push({
             id: "session_manager_refresh",
-            icon: iconPark.getIcon("Refresh", { fill: getColor("gray_8").front, size: "1.2rem" }),
+            icon: iconPark.getIcon("Refresh", {
+              fill: getColor("green_1").front,
+              size: `${getSize(4)}rem`
+            }),
             color: getColor("green_1").back,
             onclick: (e) => {
-              if (e && e.stopPropagation) e.stopPropagation()
+              if (e && e.stopPropagation) {
+                e.stopPropagation()
+              }
               fetchList()
             }
           })
         }
       }
 
-      // 💡 定时轮询必须在组件挂载后启动，才能与 onremove 成对回收；
-      // 写在工厂函数顶层会导致 Notice.launch 命中 sign 去重丢弃组件时产生无法回收的孤儿定时器
-      if (!pollTimer) {
-        pollTimer = setInterval(() => fetchList(true), 3000)
+      // 定时轮询在组件挂载后启动，与 onremove 成对回收，避免孤儿定时器
+      if (!pollTimerNum) {
+        pollTimerNum = setInterval(() => fetchList(true), 3000)
       }
     },
     oncreate(vnode) {
-      const dom = vnode.dom
-      containerWidth = dom.offsetWidth
-      observer = new ResizeObserver(entries => {
-        for (let entry of entries) {
-          const newWidth = entry.contentRect.width
-          if (Math.abs(newWidth - containerWidth) > 5) {
-            containerWidth = newWidth
+      const rootDom = vnode.dom
+      containerWidthNum = rootDom.offsetWidth
+      resizeObserverObj = new ResizeObserver((entriesArr) => {
+        for (const entryObj of entriesArr) {
+          const nextWidthNum = entryObj.contentRect.width
+          if (Math.abs(nextWidthNum - containerWidthNum) > 5) {
+            containerWidthNum = nextWidthNum
             m.redraw()
           }
         }
       })
-      observer.observe(dom)
+      resizeObserverObj.observe(rootDom)
       m.redraw()
     },
     onremove() {
       sessionManagerData.unregisterInstances(appId, commonData)
-      if (pollTimer) clearInterval(pollTimer)
-      if (observer) observer.disconnect()
+      if (pollTimerNum) {
+        clearInterval(pollTimerNum)
+        pollTimerNum = 0
+      }
+      if (resizeObserverObj) {
+        resizeObserverObj.disconnect()
+        resizeObserverObj = null
+      }
     },
     view() {
-      const isMob = window.Mob || (containerWidth < 500)
+      const isNarrowBool = Boolean(window.Mob) || containerWidthNum < 340
+      const runningCountNum = sessionList.filter((itemObj) => itemObj.running).length
 
-      return m("", {
-        style: {
-          flex: 1,
-          overflowY: "auto",
-          padding: "1.0rem"
-        }
-      }, [
-        // 顶部操作栏
-        m("", {
+      return m(
+        "",
+        {
           style: {
+            flex: 1,
+            width: "100%",
+            height: "100%",
+            overflowY: "auto",
+            color: getColor("brown_2").front,
             display: "flex",
-            justifyContent: "flex-end",
-            marginBottom: "1.2rem"
+            flexDirection: "column"
           }
-        }, [
-          m(Tag, {
-            isBtn: true,
-            color: "green_1",
-            onclick: openCreateForm
-          }, [
-            m.trust(iconPark.getIcon("Plus", { fill: getColor("green_1").front, size: "1.2rem" })),
-            m("span", { style: { marginLeft: "0.4rem" } }, "新建会话")
-          ])
-        ]),
-        sessionList.length === 0
-          ? m("", {
-            style: {
-              height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: 0.25,
-              color: getColor("gray_4").front
-            }
-          }, [
-            m.trust(iconPark.getIcon("Message", { size: "4.8rem", fill: getColor("gray_4").front })),
-            m("", { style: { marginTop: "1.2rem", fontSize: "1.2rem" } }, "暂无子智能体会话")
-          ])
-          : sessionList.map(session => SessionCard(session, isMob))
-      ])
+        },
+        [
+          m(
+            "",
+            {
+              style: {
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                gap: `${getSize(3)}rem`,
+                margin: `${getSize(4)}rem`
+              }
+            },
+            [
+              // 顶部栏：左侧静默纯文本统计 + 右侧唯一主操作胶囊
+              m(
+                "",
+                {
+                  style: {
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: `${getSize(2)}rem`,
+                    flexWrap: "wrap"
+                  }
+                },
+                [
+                  m(
+                    "",
+                    {
+                      style: {
+                        fontSize: `${getSize(3)}rem`,
+                        lineHeight: `${getSize(4)}rem`,
+                        opacity: 0.68
+                      }
+                    },
+                    trs("会话管理器/统计/概览", {
+                      cn: `共 ${sessionList.length} 个会话 · ${runningCountNum} 运行中`,
+                      en: `${sessionList.length} sessions · ${runningCountNum} running`
+                    })
+                  ),
+                  m(
+                    iconTag,
+                    {
+                      iconName: "Plus",
+                      isBtn: true,
+                      bgColor: getColor("main").back,
+                      fgColor: getColor("main").front,
+                      iconConfig: {
+                        size: `${getSize(4)}rem`
+                      },
+                      styleExt: {
+                        margin: `${getSize(0)}rem`,
+                        marginLeft: `${getSize(0)}rem`,
+                        marginRight: `${getSize(0)}rem`,
+                        padding: `${getSize(1.5)}rem ${getSize(3)}rem`,
+                        lineHeight: `${getSize(5)}rem`
+                      },
+                      ext: {
+                        onclick: openCreateForm
+                      }
+                    },
+                    [
+                      trs("会话管理器/按钮/新建会话", {
+                        cn: "新建会话",
+                        en: "New Session"
+                      })
+                    ]
+                  )
+                ]
+              ),
+
+              // 主体内容：加载态 / 空态 / 会话卡片列表
+              sessionList.length === 0
+                ? m(
+                    Box,
+                    {
+                      color: "gray_3",
+                      isBlock: true,
+                      hasShadow: true,
+                      style: {
+                        flex: 1,
+                        margin: `${getSize(0)}rem`,
+                        padding: `${getSize(8)}rem`,
+                        borderRadius: `${getSize(8)}rem`,
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: `${getSize(3)}rem`
+                      }
+                    },
+                    [
+                      m.trust(
+                        iconPark.getIcon(isLoadingBool ? "LoadingThree" : "Message", {
+                          size: `${getSize(8)}rem`,
+                          fill: getColor("gray_3").front
+                        })
+                      ),
+                      m(
+                        "",
+                        {
+                          style: {
+                            opacity: 0.72
+                          }
+                        },
+                        isLoadingBool
+                          ? trs("会话管理器/状态/加载中", {
+                              cn: "正在加载会话列表...",
+                              en: "Loading sessions..."
+                            })
+                          : trs("会话管理器/空态/暂无会话", {
+                              cn: "暂无子智能体会话",
+                              en: "No agent sessions yet"
+                            })
+                      )
+                    ]
+                  )
+                : m(
+                    "",
+                    {
+                      style: {
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: `${getSize(3)}rem`
+                      }
+                    },
+                    sessionList.map((sessionObj) => SessionCard(sessionObj, isNarrowBool))
+                  )
+            ]
+          )
+        ]
+      )
     }
   }
 }

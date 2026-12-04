@@ -6,6 +6,16 @@ import Tag from "./tag.js"
 import AutoForm from "./autoForm.js"
 import FormItem from "./FormItem.js"
 import ChatToolSelect from "../chat/ChatToolSelect.js"
+import ChatInputEditor from "../chat/ChatInputEditor.js"
+import ChatList from "../chat/ChatList.js"
+import ChatSendParams from "../chat/ChatSendParams.js"
+import ChatCwdConfig from "../chat/ChatCwdConfig.js"
+import Avatar from "../chat/Avatar.js"
+import ChatConfirm from "../chat/ChatConfirm.js"
+import FogBg from "./FogBg.js"
+import getBlurBg from "./getBlurBg.js"
+import ScrollBox from "../scrollBox/scrollBox.js"
+import scrollBoxData from "../scrollBox/scrollBoxData.js"
 import settingData from "../setting/settingData.js"
 import format from "./format.js"
 import { trs } from "./i18n.js"
@@ -107,6 +117,16 @@ export default function() {
             AutoForm,
             FormItem,
             ChatToolSelect,
+            ChatInputEditor,
+            ChatList,
+            ChatSendParams,
+            ChatCwdConfig,
+            Avatar,
+            ChatConfirm,
+            FogBg,
+            getBlurBg,
+            ScrollBox,
+            scrollBoxData,
             iconTag,
             Setting,
             launchModelWizard

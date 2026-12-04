@@ -12,7 +12,6 @@ import Browser from "../browser/Browser.js"
 import { trs } from "../common/i18n.js"
 import ChatInputEditor from "./ChatInputEditor.js"
 import ChatCwdConfig from "./ChatCwdConfig.js"
-import debugHistory from "../../historyPanel/historyPanelData.js"
 import HelpMenu from "../common/HelpMenu.js"
 import getColor from "../common/getColor.js"
 import ChatModelSelector from "./ChatModelSelector.js"
@@ -155,7 +154,6 @@ export default () => {
 
     // Send with HTTP RPC 
     try {
-      debugHistory.log("发送消息", { payload });
       await settingData.fnCall("sendChatMessage", [payload]);
     } catch (err) {
       console.error(err)
@@ -342,6 +340,123 @@ export default () => {
                     )
                   : null
               ]
+            ),
+
+            // 语音对讲监听快捷入口（纯图标正圆形，强绑定当前会话列表）
+            m(IconTag,
+              {
+                iconName: "Voice",
+                bgColor: getColor("main").back,
+                fgColor: getColor("main").front,
+                styleExt: {
+                  margin: 0,
+                  marginLeft: 0,
+                  marginRight: 0,
+                  padding: `${getSize(1)}rem`,
+                  borderRadius: "50%",
+                  justifyContent: "center",
+                  aspectRatio: "1 / 1"
+                },
+                ext: {
+                  title: trs("输入栏/按钮/语音对讲", {
+                    cn: "打开对讲机并开始语音监听",
+                    en: "Open Intercom & Start Listening"
+                  }),
+                  onclick: async () => {
+                    try {
+                      await settingData.fnCall("appLaunch", [
+                        "intercom",
+                        {
+                          data: {
+                            autoListen: true,
+                            listId: targetChatListId,
+                            targetListId: targetChatListId
+                          }
+                        }
+                      ])
+                    } catch (err) {
+                      console.error("[ChatInputBar] 启动语音对讲失败:", err)
+                    }
+                  }
+                }
+              }
+            ),
+
+            // 共享屏幕快捷入口（纯图标正圆形，强绑定当前会话列表）
+            m(IconTag,
+              {
+                iconName: "Computer",
+                bgColor: getColor("gray_2").back,
+                fgColor: getColor("gray_2").front,
+                styleExt: {
+                  margin: 0,
+                  marginLeft: 0,
+                  marginRight: 0,
+                  padding: `${getSize(1)}rem`,
+                  borderRadius: "50%",
+                  justifyContent: "center",
+                  aspectRatio: "1 / 1"
+                },
+                ext: {
+                  title: trs("输入栏/按钮/共享屏幕", {
+                    cn: "打开共享屏幕（绑定当前会话列表）",
+                    en: "Open Screen Share (Bound to Current List)"
+                  }),
+                  onclick: async () => {
+                    try {
+                      await settingData.fnCall("appLaunch", [
+                        "screenShare",
+                        {
+                          data: {
+                            listId: targetChatListId,
+                            targetListId: targetChatListId
+                          }
+                        }
+                      ])
+                    } catch (err) {
+                      console.error("[ChatInputBar] 启动共享屏幕失败:", err)
+                    }
+                  }
+                }
+              }
+            ),
+
+            // 计划任务快捷入口（纯图标正圆形，强绑定当前会话列表）
+            m(IconTag,
+              {
+                iconName: "AlarmClock",
+                bgColor: getColor("gray_2").back,
+                fgColor: getColor("gray_2").front,
+                styleExt: {
+                  margin: 0,
+                  marginLeft: 0,
+                  marginRight: 0,
+                  padding: `${getSize(1)}rem`,
+                  borderRadius: "50%",
+                  justifyContent: "center",
+                  aspectRatio: "1 / 1"
+                },
+                ext: {
+                  title: trs("输入栏/按钮/计划任务", {
+                    cn: "打开计划任务（绑定当前会话列表）",
+                    en: "Open Scheduled Tasks (Bound to Current List)"
+                  }),
+                  onclick: async () => {
+                    try {
+                      await settingData.fnCall("appLaunch", [
+                        "schedule",
+                        {
+                          data: {
+                            listId: targetChatListId
+                          }
+                        }
+                      ])
+                    } catch (err) {
+                      console.error("[ChatInputBar] 启动计划任务失败:", err)
+                    }
+                  }
+                }
+              }
             ),
 
             // 发送模式与附加阶段快捷菜单（手机端依然保持隐藏）

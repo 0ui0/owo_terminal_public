@@ -6,9 +6,20 @@ import ioServer from "../ioServer/ioServer.js"
 import pathLib from "path"
 import { trs } from "../tools/i18n.js"
 
+let lastManualSaveTimeNum = 0
+
 export default {
   name: "projectSave",
   func: async ({ path, saveAs }) => {
+    // 后台保存节流：非另存为且已有存档路径时，若当前正在保存中或距上次手动保存不足 1.5 秒，直接节流跳过
+    if (!saveAs && !path && projectManager.currentProjectPath) {
+      const nowNum = Date.now()
+      if (projectManager.savePromise || (nowNum - lastManualSaveTimeNum) < 1500) {
+        return { ok: true, path: projectManager.currentProjectPath, throttled: true }
+      }
+      lastManualSaveTimeNum = nowNum
+    }
+
     let filePath = path
     // 只有在完全没有路径、或者明确要求另存为时，才弹出对话框
     if ((!filePath && !projectManager.currentProjectPath) || saveAs) {

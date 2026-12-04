@@ -145,7 +145,33 @@ export default () => {
         m.redraw()
         setTimeout(() => {
           const el = document.getElementById(`diff-fold-${fileId}-change-${currentChange}`)
-          if (el) {
+          if (!el) {
+            return
+          }
+          // 优先只滚动最近的局部原生滚动父容器，避免原生 scrollIntoView 连带顶偏外层 ScrollBox
+          let scrollParentDom = el.parentElement
+          let insideScrollBoxBool = false
+          while (scrollParentDom && scrollParentDom !== document.body) {
+            if (scrollParentDom.dataset && scrollParentDom.dataset.scrollBox === "true") {
+              insideScrollBoxBool = true
+              scrollParentDom = null
+              break
+            }
+            const overflowYStr = window.getComputedStyle(scrollParentDom).overflowY
+            if ((overflowYStr === "auto" || overflowYStr === "scroll") && scrollParentDom.scrollHeight > scrollParentDom.clientHeight + 1) {
+              break
+            }
+            scrollParentDom = scrollParentDom.parentElement
+          }
+          if (scrollParentDom && scrollParentDom !== document.body) {
+            const parentRect = scrollParentDom.getBoundingClientRect()
+            const elRect = el.getBoundingClientRect()
+            const targetTopNum = scrollParentDom.scrollTop + (elRect.top - parentRect.top) - (scrollParentDom.clientHeight - elRect.height) / 2
+            scrollParentDom.scrollTo({
+              top: Math.max(0, targetTopNum),
+              behavior: "smooth"
+            })
+          } else if (!insideScrollBoxBool) {
             el.scrollIntoView({ behavior: "smooth", block: "center" })
           }
         }, 50)

@@ -1,5 +1,6 @@
 import archiveDb from "../../../db/archiveDb.js"
 import comData from "../../../comData/comData.js"
+import projectManager from "../../../managers/projectManager.js"
 
 export default {
   async add(chat, listId = 0) {
@@ -23,6 +24,7 @@ export default {
         snapshotId: chat.snapshotId || null,
         procId: chat.procId || comData.data.get().chatLists?.find(list => list.id === listId)?.procId || null
       })
+      projectManager.markDirty()
     } catch (err) {
       console.error("[chats.js] Add chat message to DB failed:", err)
     }

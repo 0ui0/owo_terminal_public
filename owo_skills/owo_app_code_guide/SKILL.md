@@ -12,6 +12,7 @@ description: "app开发指南 本指南仅限针对宅喵终端内部的app模�
 ## 1. 架构全景图
 
 > 所有app开发均允许系统级别的多实例运行，请勿开发成单例
+  请务必遵循【编程指南】：owo_skills/coding_guide/SKILL.md
 
 ### 1.1 系统与应用关系
 - **Server Core** (`server/apps/appManager.js`): 负责 App 的生命周期管理、热重载监听、后端逻辑执行。
@@ -243,6 +244,8 @@ Notice.launch({
 })
 ```
 
+【Notice使用说明】：owo_skills/notice_guide/SKILL.md
+部分功能没有列出，需要完整阅读Notice源码
 
 
 ### 5.2 App 内部数据 (App Internal Data) [需手动同步]
@@ -269,6 +272,53 @@ oninit(vnode) {
 }
 ```
 
+### 5.3 App 存档级持久化状态 (`comData.appStates`) [跨实例、关窗口不丢]
+- **定位区分**：
+  - `5.2 app.data` 绑定的是**单个窗口实例 (`appId`)**，窗口关闭后实例销毁，状态随之消失。
+  - `comData.appStates[appType]` 绑定的是**应用类型 (`appType`，即 `app.json` 的 `id`) 与当前 `.owo` 存档**，无论该 App 打开了 0 个、1 个还是多个实例，都共享同一份配置；关闭窗口不会丢失，切换 `.owo` 存档时随存档自动切换。
+- **适用场景**：App 配置项、账号/服务连接参数、默认偏好、与当前存档绑定的映射关系（如 QQ 机器人群组会话配置、TTS 音色配置等）。
+- **使用规范**：
+  1. **严格按 `appType` 命名空间隔离**：只能读写 `comData.appStates[appType]`，严禁污染其他 App 的键。
+  2. **后端通过 `comData.data.edit` 修改**：统一走响应式编辑接口，自动触发存档脏位标记与前端同步。
+  3. **只存轻量 JSON 数据**：严禁塞入大体积二进制、图片 Base64 或音频缓存文件；用户作品类文件应正常保存到磁盘工作区。
+- **实现示例**：
+
+```javascript
+/* backend.js */
+import comData from "../../comData/comData.js"
+
+const APP_TYPE = "myApp"
+
+// 1. 读取当前存档中该 App 的持久化配置
+const getAppConfig = () => {
+  const appStates = comData.data.get().appStates
+  return appStates[APP_TYPE] || {}
+}
+
+// 2. 写入/更新配置（自动同步前端并标记存档待保存）
+const saveAppConfig = async (patchObj) => {
+  await comData.data.edit((d) => {
+    d.appStates[APP_TYPE] = {
+      ...(d.appStates[APP_TYPE] || {}),
+      ...patchObj
+    }
+  })
+}
+```
+
+### 5.4 App 专属磁盘数据目录 (`tempPath.getAppDataDir`) [大文件、第三方工具与模型]
+- **定位区分**：`comData.appStates[appType]` 只存轻量 JSON 配置；若 App 需要下载第三方可执行工具、AI 模型权重、音频缓存等大体积文件，必须存放在专属磁盘目录 `userData/owo_data/appData/<appType>/`，绝不塞进 `.owo` 存档。
+- **API**：`tempPath.getAppDataDir(appType, subPath = "")`（自动确保目录存在）。
+- **实现示例**：
+
+```javascript
+/* backend.js */
+import tempPath from "../../tools/tempPath.js"
+
+const binDirStr = tempPath.getAppDataDir("intercom", "bin")
+const modelDirStr = tempPath.getAppDataDir("intercom", "models")
+```
+
 ---
 
 ## 6. 前端代码风格与模块化指南
@@ -283,7 +333,7 @@ oninit(vnode) {
 > 所有的前端模块必须提供【移动端】支持（实际上只要使用系统组件默认就支持，如果自己div布局，要写好自适应app窗口尺寸的css）
 【移动端事件优先使用pointer事件，并记得做好事件清理】
 
-参考：/Users/lambda/old_lamuda/文稿和桌面/原桌面/owo_terminal/aiDocs/样式设计指南.md
+务必参考：owo_skills/owodesign_guide/SKILL.md 【样式设计指南】
 
 ### 6.1 极致垂直化格式 (Vertical Formatting)
 - **对象属性换行**：对象（尤其是 `style` 和配置对象）的每一个属性必须独占一行。
@@ -387,8 +437,71 @@ m(Tag,{
 ```
 
 # 特殊：用户目录owo_data/apps下的app开发指导
-由于electron打包后是不允许修改程序目录的，所以生产环境下开发app不能写入到程序本身的内置目录，而使用用户数据目录（开发环境除外，注意识别管理员意图）
-本目录的结构和owo主程序目录/server/apps目录结构完全一致，系统做了import的路由链接处理，所以你可以等同于app就在server/apps/app名下开发。模块的引用也全部相对这个路径进行，如果不明白，可以自行阅软件相关的处理代码
+由于electron打包后是不允许修改程序目录的，所以生产环境下开发app不能写入到程序本身的内置目录
+而使用用户数据目录（开发环境除外，注意识别管理员意图）
+本目录的结构和owo主程序目录/server/apps目录结构完全一致
+系统做了import的路由链接处理，所以你可以等同于app就在server/apps/app名下开发。
+模块的引用也全部相对这个路径进行，如果不明白，可以自行阅软件相关的处理代码
+
+
+
+# 【app标题栏开发说明】
+Notice支持菜单栏功能，可以参考编辑器app，使用相同方式实现
+
+# 【ai调用工具】
+appCall目录为提供给ai调用的工具来操控app或提供app相关类目功能，开发方式参考现有其它app的appCall
+需要给工具配置默认的读写标记。通常只有实际写入磁盘的工具，会被标记
+write:true
+某些情况可能有些例外，需要和管理员讨论
+所有写入行为，原则上都需要使用waitConfirm工具让用户确认。注意无论是用户批准还是拒绝，用户的备注都必须发送
+
+工具返回结果使用简体中文格式字符串，或者直接返回json（系统已经支持），这样可以使得app工具有时候也会被系统模块作为普通函数调用
+
+# 【app快键键绑定】
+参考svg编辑器的快键键绑定功能，系统有做一些预设处理，需要判定，只有在Notice的app窗口激活的时候快键键才可用
+注意快键键不能和系统全局快捷键冲突
+
+# 【多系统支持】
+所有功能必须支持windows和macos双系统（可以酌情支持Linux）
+
+# 【接口优先】
+如果要部分调用主系统的功能，应该优先使用和软件前端操作一致的系统接口，而不能绕过接口直接处理
+这可以保证往后系统接口修改的行为一致性
+fnCall做了特殊设计，前端可以调用，后端也可以import
+部分接口没有使用fnCall编写，例如附件上传接口，可以使用后端fetch/axios请求或者前端fetch请求
+还有部分websocket接口，使用标准方式请求即可
+
+如果以上方式都不能实现调用主系统的特定功能，必须停下来讨论
+
+# 【多智能体隔离】
+> 注意，这个问题需要和管理员讨论
+某些特殊情况下，属于不同listId的ai身份调用的app，要做一下隔离，让app和会话listid绑定
+只有属于当前listid智能体才能操作属于当前listid的app
+管理员在app桌面启动的app，默认绑定listid0
+注意，这个隔离的意思是，看（浏览）是全部允许的，但是写入/动作不允许执行
+但是这不要作为普遍情况，多数情况下的普通app是不做隔离的，因为隔离会导致一些沟通上的问题
+
+# 【App 三类存储机制与边界区分】
+
+开发 App 后端时，必须严格区分以下三类存储介质，避免出现「存档序列化报错」「关闭窗口配置丢失」或「AI 查不到 App 状态」等问题：
+
+| 存储类别 | 载体 | 生命周期 | 是否进 `.owo` 存档 | AI 状态工具可见 (`getSystemStatus` / `appGetStatus`) | 适用数据 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. 窗口级内存持久化存储** | `app.data`（由 `appManager` 托管） | 绑定单个窗口实例（`appId`）；窗口未关闭时随存档保留，关闭窗口即销毁 | **是**（`projectManager` 通过 `JSON.stringify` 写入 `project.json`，载入存档时原样传回 `launch`） | **是**（`appManager.getAiSummary()` 自动读取除 `window` 外的字段） | 可 JSON 序列化的窗口定位与轻量状态摘要（如 `filePath`、`cwd`、`listId`、`status`、`currentModelId`） |
+| **2. 持久化存储（应用级 / 磁盘级）** | 轻量配置：`comData.appStates[appType]`；大文件：`tempPath.getAppDataDir(appType)` | 绑定 `appType` 或本机数据目录；**跨多实例共享、关闭窗口不丢失** | `appStates` 随 `.owo` 存档保存并随存档切换；`appData` 长期存放在本机磁盘 | 否（需通过业务接口读取） | 长期配置、账号与连接参数、会话映射表（`appStates`）；二进制工具、模型权重、大体积缓存（`appData`） |
+| **3. 普通内存存储（运行期瞬态）** | 模块级 `Map`（按 `app.id` 索引）或闭包局部变量 | 仅存在于当前后端进程内存；`destroy`、热重载（HMR）或重启软件即清空 | **否** | **否** | 不可序列化的活资源句柄与高频瞬态缓存（子进程、PTY `shell`、HTTP/WS Server、定时器、Promise 链、CDP 监听器、高频流式缓冲） |
+
+### 关键使用规范
+1. **`app.data` 严禁塞入不可序列化对象与大体积缓存**：
+   - 保存 `.owo` 存档时系统会对 `app.data` 执行 `JSON.stringify`，一旦放入 `io`、`appManager`、子进程、HTTP Server、定时器或循环引用对象，会直接导致存档保存失败。
+   - 若某字段代表仅在当前连接存活期间有效的运行态（如 `status: "connected"`、`isPrompting: true`），在 `init(app)` 恢复存档时必须显式重置为初始离线态，防止残留假状态。
+2. **有常驻句柄的 App 必须使用模块级 `Map` 托管句柄**：
+   - 参考 `server/apps/terminal/backend.js`（`sessions = new Map()`）和 `server/apps/browser/backend.js`（`wsWatcherMap`），按 `app.id` 独立隔离多实例句柄，并在 `destroy(app)` 中彻底释放进程、连接与定时器。
+   - 纯无状态或纯文档型 App（如 `owoTimeMachine`、`editor`）无需额外建立实例 `Map`，轻量状态直接维护在 `app.data` 即可。
+3. **系统全局单例不要重复存进每个实例对象**：
+   - `ioServer`、`appManager`、`comData`、`archiveDb` 等系统服务均为全局单例，后端直接 `import` 或使用 `init` / `dispatch` 钩子传入的参数即可，无需在每个实例的运行态对象里单独存一份引用。
+
+
 
 
 

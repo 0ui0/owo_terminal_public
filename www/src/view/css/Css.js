@@ -29,11 +29,15 @@ export default function () {
         }
 
         body{
-          font-family:Menlo, Monaco, "Courier New", Consolas, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei', sans-serif, monospace;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+          -webkit-font-smoothing: antialiased;
+          -moz-osx-font-smoothing: grayscale;
+          text-autospace: normal;
           font-size:${getSize(4)}rem;
         }
         
         input, button, select, textarea {
+          font-family: inherit;
           font-size: inherit;
         }
 
@@ -106,7 +110,7 @@ export default function () {
 
         .article *{
           line-height:1.8;
-          font-size:${getSize(3.5)}rem !important;
+          font-size:${Mob ? getSize(3.5) : getSize(4)}rem !important;
           /*font-weight:normal;*/
           
         }
@@ -209,6 +213,11 @@ export default function () {
         .article ul{
           padding-left:${getSize(4)}rem;
           padding-right: ${getSize(4)}rem;
+        }
+
+        .article code, .article pre{
+          font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", "PingFang SC", "Microsoft YaHei";
+          text-autospace: no-autospace;
         }
 
         .article p code{
@@ -457,8 +466,14 @@ export default function () {
           margin-block-end: ${getSize(1)}rem;
         }
 
+        .xterm{
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+          text-autospace: no-autospace;
+        }
+        .xterm *{
+          font-family: inherit;
+        }
         .xterm, .xterm *{
-          font-family: unset;
           font-size: unset;
           line-height: unset;
           letter-spacing: normal !important;

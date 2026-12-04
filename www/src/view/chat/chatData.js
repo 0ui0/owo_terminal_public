@@ -1,8 +1,9 @@
 import comData from "../../comData/comData.js"
 import settingData from "../setting/settingData.js"
-import Rows from "../../class/rows.js"
+import ChatMessages from "../../class/chatMessages.js"
 import { trs } from "../common/i18n.js"
 import Notice from "../common/notice.js"
+import scrollBoxData from "../scrollBox/scrollBoxData.js"
 
 export default {
   getModeOptions() {
@@ -98,36 +99,23 @@ export default {
     return this.sessionStates[listId];
   },
   getChatListDom(listId) {
-    if (this.sessionStates[listId]?.chatListDom?.isConnected) {
-      return this.sessionStates[listId].chatListDom;
+    const activeCtrl = scrollBoxData.getActive(`chatList_${listId}`)
+    if (activeCtrl) {
+      return activeCtrl.getViewportDom()
     }
-    const el = document.querySelector(`.chatList[data-list-id="${listId}"]`)
-    if (el) return el
     return null
   },
-  userHasScrolledUp: false,
-  checkDomScrollAtBottom(listId, buffer = 20) {
-    const el = this.getChatListDom(listId)
-    if (!el) return true
-    return (el.scrollHeight - el.scrollTop - el.clientHeight) <= buffer
+  checkDomScrollAtBottom(listId) {
+    return scrollBoxData.isAnyAtBottom(`chatList_${listId}`)
   },
   chatListScrollAtBottom(listId) {
-    // 行业标准：所有的组件不再使用高度差即时探测是否在底部，而是直接读取本状态锁。
-    // 因为组件新增内容本身就会导致高度突变，会造成探测误判。
-    return this.getSessionState(listId).isAtBottom !== false;
+    return scrollBoxData.isAnyAtBottom(`chatList_${listId}`)
   },
   scrollChatListTobottom(listId) {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const el = this.getChatListDom(listId)
-        if (el) {
-          el.scrollTo({
-            top: el.scrollHeight,
-            behavior: "instant"
-          })
-        }
-      })
-    })
+    scrollBoxData.scrollToBottom(`chatList_${listId}`)
+  },
+  scrollChatListToKey(listId, keyStr, offsetPxNum = 0) {
+    return scrollBoxData.scrollToKey(`chatList_${listId}`, keyStr, offsetPxNum)
   },
   topChat: null,
   getHistoryList(listId) {
@@ -191,12 +179,14 @@ export default {
     return finalData
   },
   initChatLists(listId) {
-    this.chatLists[listId] ??= new Rows({
+    this.chatLists[listId] ??= new ChatMessages({
       apiName: "chatMessages",
       idName: "id",
       limit: 30,
       order: "desc",
-      params: { listId }
+      params: {
+        listId
+      }
     })
   },
   xTerms: {},

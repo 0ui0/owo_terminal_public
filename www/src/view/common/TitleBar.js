@@ -18,7 +18,6 @@ export default () => {
           display: "flex",
           alignItems: "center",
           fontSize: `${getSize(3)}rem`,
-          fontWeight: "500",
           color: getColor('gray_6').front,
           userSelect: "none"
         }

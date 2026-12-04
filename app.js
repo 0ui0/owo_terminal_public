@@ -45,7 +45,9 @@ process.chdir(pathLib.join(serveDir, "/server/"))
 
 
 
-// 生命周期标志：指示是否正处于应用整体退出流程，避免更新重启被 isDirty 拦截
+// 生命周期标志：仅用于标记“已通过主窗口未保存检查（或由 appUpdater 自动更新安装触发强制重启）”，
+// 为 true 时直接放行主窗口 win.on('close') 事件，不再重复弹出未保存拦截确认框。
+// 注意：切勿在全局 app.on('before-quit') 中无条件将其设为 true，否则 macOS 下按 Cmd+Q / 菜单退出 / Dock 退出会绕过 win.on('close') 的未保存确认弹窗！
 let isQuitting = false
 
 
@@ -160,10 +162,12 @@ const createWindow = (port) => {
         if (savePath) {
           await projectManager.save(savePath)
           forceClose = true
-          win.close()
+          isQuitting = true
+          app.quit()
         }
       } else if (response === 1) { // Don't Save & Exit
         forceClose = true
+        isQuitting = true
         crashLogger.markCleanExit()
         app.exit(0) // 强制退出整个应用
       }
@@ -274,11 +278,6 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
-})
-
-
-app.on('before-quit', () => {
-  isQuitting = true
 })
 
 // 退出清理：仅精准清理当前实例专属的 temp/{pid} 临时目录

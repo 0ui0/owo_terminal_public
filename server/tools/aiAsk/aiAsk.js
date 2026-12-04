@@ -343,6 +343,7 @@ ${hasCustomRules ? "" : "【性格】傲娇机灵古怪，极可靠，关心管�
   9. 若条件允许，优先使用搜索：谷歌搜索>bing>其它搜索
   10. 制定编写计划前必须按照调查指南先调查
   11. 若是代码计划，需要按修改文件使用git删改格式编写修改计划，修订内容部分不写实际代码，而是等效代码的程序框图并附带运行逻辑说明
+  12. 若管理员询问任何问题，或者有任何询问的语气，请先暂停所有动作，专注于回答问题
   注意程序框图不是普通流程图，其对每一个框的表达的内容有严格要求，按规范要严格区分
 
 【状态自查】系统默认不主动推送运行时间、工作目录、任务清单和推理网点图。当你需要核对当前任务列表、时间进度、可用终端或网点图时，请主动调用 \`getSystemStatus\` 自查。
@@ -768,7 +769,7 @@ ${item.output}
   }
 
   async prepareMessages(useMsgProtocol, config, toolTipObj) { //第一个参数为true才传后两个
-    var filteredAsks, formatMsg, messages, processAttachment;
+    var detectImageMimeFn, filteredAsks, formatMsg, messages, processAttachment;
     formatMsg = (ask, index) => {
       var rawContent, tmp, tmpStr;
       // console.log(ask,index)
@@ -810,8 +811,20 @@ ${yaml.dump(tmp)}</readOnlyMetaData>`.trim();
         return tmpStr;
       }
     };
+    detectImageMimeFn = (buf) => {
+      if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+        return "image/png";
+      }
+      if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) {
+        return "image/gif";
+      }
+      if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) {
+        return "image/webp";
+      }
+      return "image/jpeg";
+    };
     processAttachment = async(ask, rawContent) => {
-      var attachId, attachment, base64Data, bitmap, body, err, filePath, j, jimpImage, lastIndex, len, match, metaIdx, mimeType, parts, ref, ref1, ref2, ref3, tagRegex, usedAttachIds;
+      var attachId, attachment, base64Data, bitmap, body, err, filePath, j, lastIndex, len, match, metaIdx, mimeType, parts, ref, ref1, ref2, ref3, tagRegex, usedAttachIds;
       if (((ref = ask.attachments) != null ? ref.length : void 0) > 0) {
         metaIdx = typeof rawContent === 'string' ? rawContent.indexOf('<readOnlyMetaData>') : -1;
         body = metaIdx !== -1 ? rawContent.slice(0, metaIdx) : rawContent;
@@ -837,15 +850,10 @@ ${yaml.dump(tmp)}</readOnlyMetaData>`.trim();
               usedAttachIds.push(attachId);
               try {
                 filePath = attachment.url.startsWith('/') ? attachment.url.startsWith('/attachment/') ? pathLib.join(this.mediaDir, pathLib.basename(attachment.url)) : attachment.url : pathLib.resolve(`${this.mediaDir}/${attachment.url}`);
-                if (fs.existsSync(filePath)) {
-                  bitmap = fs.readFileSync(filePath);
-                  base64Data = Buffer.from(bitmap).toString('base64');
-                  try {
-                    jimpImage = (await Jimp.read(bitmap));
-                    mimeType = jimpImage.mime || "image/jpeg";
-                  } catch (error1) {
-                    mimeType = "image/jpeg";
-                  }
+                if ((await fs.pathExists(filePath))) {
+                  bitmap = (await fs.readFile(filePath));
+                  base64Data = bitmap.toString('base64');
+                  mimeType = detectImageMimeFn(bitmap);
                   parts.push({
                     type: "image_url",
                     image_url: {
@@ -888,15 +896,10 @@ ${yaml.dump(tmp)}</readOnlyMetaData>`.trim();
           if (attachment.type === 'image' && (ref2 = attachment.id, indexOf.call(usedAttachIds, ref2) < 0) && (ref3 = attachment.id.split('.')[0], indexOf.call(usedAttachIds, ref3) < 0)) {
             try {
               filePath = attachment.url.startsWith('/') ? attachment.url.startsWith('/attachment/') ? pathLib.join(this.mediaDir, pathLib.basename(attachment.url)) : attachment.url : pathLib.resolve(`${this.mediaDir}/${attachment.url}`);
-              if (fs.existsSync(filePath)) {
-                bitmap = fs.readFileSync(filePath);
-                base64Data = Buffer.from(bitmap).toString('base64');
-                try {
-                  jimpImage = (await Jimp.read(bitmap));
-                  mimeType = jimpImage.mime || "image/jpeg";
-                } catch (error1) {
-                  mimeType = "image/jpeg";
-                }
+              if ((await fs.pathExists(filePath))) {
+                bitmap = (await fs.readFile(filePath));
+                base64Data = bitmap.toString('base64');
+                mimeType = detectImageMimeFn(bitmap);
                 parts.push({
                   type: "image_url",
                   image_url: {
@@ -1498,7 +1501,7 @@ id为${fnCallCache.cacheid}
 
   async sendAskByMsgProtocol(config = {}) {
     /*Object.entries(call.arguments).map(([key,value])=>"#{key}:#{value}").join("\n")*/
-    var aiReply, allTools, ask, cfg, currentLimit, deferFn, deferredFns, e, err, errTip, errorMsg, extJoiError, extJsonConfigStr, i, idx, isLast, j, joiError, joiSchema, jsonErr, l, lastWarningIdx, len, len1, len2, len3, len4, len5, match, matchReadOnlyMetaData, n, o, p, parseError, parsedConfig, prePareCallStr, q, r, realUserMsgCount, ref, ref1, ref2, ref3, ref4, ref5, ref6, ref7, reply, replyJSON, ret, returnJoi, s, secondErr, shouldWarn, sysReturns, sysReturnsStr, time, tip, toolCall, toolCallDuration, toolCallGroupId, toolCallStartTime, toolCallSuccess, toolMaxLengthConfig, toolTipObj, truncatedFns, validateOutput;
+    var aiReply, allTools, ask, cfg, compressThresholdNum, currentContextTokensNum, currentLimit, deferFn, deferredFns, e, err, errTip, errorMsg, extJoiError, extJsonConfigStr, i, idx, isLast, j, joiError, joiSchema, jsonErr, l, lastWarningIdx, len, len1, len2, len3, len4, len5, match, matchReadOnlyMetaData, n, o, p, parseError, parsedConfig, prePareCallStr, q, r, realUserMsgCount, ref, ref1, ref2, ref3, ref4, ref5, ref6, ref7, reply, replyJSON, ret, returnJoi, s, secondErr, shouldWarn, sysReturns, sysReturnsStr, time, tip, toolCall, toolCallDuration, toolCallGroupId, toolCallStartTime, toolCallSuccess, toolMaxLengthConfig, toolTipObj, truncatedFns, validateOutput;
     try {
       //console.log "发送前",@messages
       if (this.stop) {
@@ -1527,10 +1530,21 @@ id为${fnCallCache.cacheid}
           return t.type === "aiCall";
         }).map(createToolTip)
       };
-      // 检查 Token 阶段限额并做提醒
+      // 检查单次上下文窗口 Token 阈值（模型上下文窗口的 80%）并做提醒
       console.log(config != null ? config.tokenCompressSwitch : void 0, "压缩上下文");
       console.log("压缩上下文开关", config != null ? config.tokenCompressSwitch : void 0);
-      if (this.stageTotalTokens > 5000000 && (config != null ? config.tokenCompressSwitch : void 0)) {
+      compressThresholdNum = Math.floor(config.contextWindow * 0.8);
+      currentContextTokensNum = (() => {
+        var idxNum, itemAsk, j, ref;
+        for (idxNum = j = ref = this.asks.length - 1; j >= 0; idxNum = j += -1) {
+          itemAsk = this.asks[idxNum];
+          if (itemAsk.ignore !== 1 && itemAsk.totalTokens > 0) {
+            return itemAsk.totalTokens;
+          }
+        }
+        return 0;
+      })();
+      if (currentContextTokensNum > compressThresholdNum && (config != null ? config.tokenCompressSwitch : void 0)) {
         lastWarningIdx = -1;
         for (i = j = ref = this.asks.length - 1; j >= 0; i = j += -1) {
           ask = this.asks[i];
@@ -1555,7 +1569,7 @@ id为${fnCallCache.cacheid}
           }
         }
         if (shouldWarn) {
-          ask = this.addAsk("系统", "user", `⚠️ 系统提醒：token累计消耗 ${this.stageTotalTokens}。请考虑调用【压缩上下文工具】。注意：这会彻底清除之前所有的聊天记录和工具调用细节！若当前正在处理任务，请先忽略本提示，在彻底完成任务闭环（调查→动作（如修改文件）→询问管理员确认落地）后再执行清理。注意阅读【压缩上下文】工具的说明，携带重要信息和记忆`, {
+          ask = this.addAsk("系统", "user", `⚠️ 系统提醒：当前单次上下文已达 ${currentContextTokensNum} tokens（已超过当前模型上下文窗口 ${config.contextWindow} 的 80% 阈值 ${compressThresholdNum}，本阶段累计总消耗 ${this.stageTotalTokens} tokens）。请考虑调用【压缩上下文工具】。注意：这会彻底清除之前所有的聊天记录和工具调用细节！若当前正在处理任务，请先忽略本提示，在彻底完成任务闭环（调查→动作（如修改文件）→询问管理员确认落地）后再执行清理。注意阅读【压缩上下文】工具的说明，携带重要信息和记忆`, {
             isSystem: 1,
             group: "tip"
           });
@@ -1876,7 +1890,8 @@ id为${fnCallCache.cacheid}
             deferredFns,
             onResponse: config.onResponse,
             aiReply,
-            config
+            config,
+            callSource: "system"
           }));
           // 工具返回长度白名单配置
           toolMaxLengthConfig = [

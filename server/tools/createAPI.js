@@ -63,7 +63,7 @@ export default function createAPI(apiName, config = {}) {
         }),
         query: Joi.object({
           offset: Joi.number().integer().min(0).default(0),
-          limit: Joi.number().integer().max(150).default(32),
+          limit: Joi.number().integer().min(0).default(32),
           order: Joi.string().pattern(/desc|asc/i).default("asc"),
           cacheRandom: Joi.string().optional(),
           ...getQuery

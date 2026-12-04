@@ -58,6 +58,13 @@ class TempPathManager {
     return userVmDir
   }
 
+  // 获取 App 专属数据目录 (userData/owo_data/appData，传 appType/subPath 时自动定位子目录并确保存在)
+  getAppDataDir(appType = "", subPath = "") {
+    const fullPath = pathLib.join(this.getUserDataDir(), "appData", appType, subPath)
+    fs.ensureDirSync(fullPath)
+    return fullPath
+  }
+
   // 获取当前实例 temp/{pid} 下的物理路径（自动确保目录存在）
   get(subPath = "") {
     const userData = this.getUserDataDir()

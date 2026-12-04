@@ -126,4 +126,15 @@ owoMigrations.list.push({
   }
 })
 
+// App 存档级持久化状态槽：为历史存档补齐 comData.appStates 字段
+owoMigrations.list.push({
+  version: "1.3.2",
+  migrate: async (data) => {
+    if (data.comData && (!data.comData.appStates || typeof data.comData.appStates !== "object" || Array.isArray(data.comData.appStates))) {
+      data.comData.appStates = {}
+    }
+    return data
+  }
+})
+
 export default owoMigrations

@@ -1,5 +1,6 @@
 import fs from "fs-extra"
 import path from "path"
+import { Worker } from "node:worker_threads"
 import comData from "../comData/comData.js"
 import defaultComData from "../tools/defaultComData.js"
 import subAgents from "../tools/aiAsk/subAgents.js"
@@ -15,14 +16,21 @@ class ProjectManager {
   constructor() {
     this.currentProjectPath = null
     this.isDirty = false
+    this.lastSaveTimeNum = 0
     
-    // 全局唯一自动保存心跳 (5分钟)
+    // 全局唯一自动保存心跳 (3分钟)
     setInterval(() => {
-      const isAutoSave = options.get("global_projectAutoSave")
-      if (isAutoSave === 1 && this.currentProjectPath && this.isDirty) {
-        this.save(this.currentProjectPath).catch(err => console.error("AutoSave Error:", err))
-      }
-    }, 60000 * 5)
+      this.autoSave().catch(err => console.error("AutoSave Error:", err))
+    }, 60000 * 3)
+  }
+
+  async autoSave() {
+    const isAnyReplyingBool = Array.from(subAgents.getAll().values()).some(agent => agent.replying)
+    if (isAnyReplyingBool || (Date.now() - this.lastSaveTimeNum) < 15000) return
+    const isAutoSaveNum = await options.get("global_projectAutoSave")
+    if (isAutoSaveNum === 1 && this.currentProjectPath && this.isDirty) {
+      await this.save(this.currentProjectPath)
+    }
   }
 
   markDirty() {
@@ -95,7 +103,7 @@ class ProjectManager {
       try {
         const data = {
           meta: {
-            version: "1.3.1",
+            version: "1.3.2",
             timestamp: Date.now(),
             platform: process.platform
           },
@@ -120,45 +128,66 @@ class ProjectManager {
           })
         }
 
-        // 使用 AdmZip 创建压缩包
-        const zip = new AdmZip()
-        zip.addFile("project.json", Buffer.from(JSON.stringify(data, null, 2), "utf-8"))
-
         // 使用 SQLite 原生 VACUUM INTO 导出只读快照（数据库连接全程在线，无需断开）
         const snapshotPath = tempPath.get("save/archive_snapshot.sqlite")
+        const uploadDir = tempPath.get("attachment")
+        const projectJsonStr = JSON.stringify(data)
         try {
+          let sqliteSourcePath = ""
           if (archiveDb.db) {
             await archiveDb.exportSnapshot(snapshotPath)
-            zip.addFile("archive.sqlite", await fs.readFile(snapshotPath))
+            sqliteSourcePath = snapshotPath
           } else {
-            // 兜底回退：若数据库未就绪，尝试直接打包物理文件
             const sqlitePath = tempPath.get("save/archive.sqlite")
             if (await fs.pathExists(sqlitePath)) {
-              zip.addFile("archive.sqlite", await fs.readFile(sqlitePath))
+              sqliteSourcePath = sqlitePath
             }
           }
+
+          // 将文件读取、AdmZip Deflate 压缩与 writeZip 磁盘写入交由 Worker 子线程执行，主进程零阻塞
+          await new Promise((resolve, reject) => {
+            const worker = new Worker(`
+              import { workerData, parentPort } from "node:worker_threads"
+              import AdmZip from "adm-zip"
+              import fs from "fs-extra"
+              import path from "node:path"
+
+              const { filePath, projectJsonStr, sqliteSourcePath, uploadDir } = workerData
+              const zip = new AdmZip()
+              zip.addFile("project.json", Buffer.from(projectJsonStr, "utf-8"))
+              if (sqliteSourcePath && await fs.pathExists(sqliteSourcePath)) {
+                zip.addFile("archive.sqlite", await fs.readFile(sqliteSourcePath))
+              }
+              if (await fs.pathExists(uploadDir)) {
+                const files = await fs.readdir(uploadDir)
+                for (const file of files) {
+                  const filePathFull = path.join(uploadDir, file)
+                  const stat = await fs.stat(filePathFull)
+                  if (stat.isFile() && file !== "archive.sqlite" && file !== "chats_export.json") {
+                    zip.addFile("media/" + file, await fs.readFile(filePathFull))
+                  }
+                }
+              }
+              zip.writeZip(filePath)
+              parentPort.postMessage({ ok: true })
+            `, {
+              eval: true,
+              workerData: { filePath, projectJsonStr, sqliteSourcePath, uploadDir }
+            })
+            worker.once("message", resolve)
+            worker.once("error", reject)
+            worker.once("exit", (code) => {
+              if (code !== 0) reject(new Error("Zip worker exited with code " + code))
+            })
+          })
         } finally {
           // 清理临时生成的快照文件，不占用额外磁盘
           await fs.remove(snapshotPath)
         }
 
-        // 将本地 upload 目录中的所有相关附件打包进去，排除数据库文件和导出历史文件本身
-        const uploadDir = tempPath.get("attachment")
-        if (await fs.pathExists(uploadDir)) {
-          const files = await fs.readdir(uploadDir)
-          for (const file of files) {
-            const filePathFull = path.join(uploadDir, file)
-            const stat = await fs.stat(filePathFull)
-            if (stat.isFile() && file !== "archive.sqlite" && file !== "chats_export.json") {
-              zip.addFile(`media/${file}`, await fs.readFile(filePathFull))
-            }
-          }
-        }
-
-        zip.writeZip(filePath)
-
         this.currentProjectPath = filePath
         this.isDirty = false
+        this.lastSaveTimeNum = Date.now()
         this.recordRecentProject(filePath)
         console.log(`[ProjectManager] 已成功打包并保存项目至 ${filePath}`)
         return { ok: true }
@@ -179,7 +208,7 @@ class ProjectManager {
       const fileBuffer = await fs.readFile(filePath)
       let data = null
 
-      const CURRENT_VERSION = "1.3.1"; // 最新系统存档版本号
+      const CURRENT_VERSION = "1.3.2"; // 最新系统存档版本号
 
       // 嗅探格式：根据文件头判定 (ZIP 的签名是 PK\x03\x04, hex: 50 4b 03 04)
       let zip = null

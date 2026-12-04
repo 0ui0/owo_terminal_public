@@ -1,0 +1,10 @@
+{
+  "id": "intercom",
+  "name": "对讲机",
+  "icon": "icon.svg",
+  "version": "1.0.0",
+  "description": "AI 语音播报与聊天气泡字幕对讲机，支持本地神经语音引擎与云端语音 API",
+  "autoLoadTools": true,
+  "backend": "./backend.js",
+  "frontend": "./frontend.js"
+}

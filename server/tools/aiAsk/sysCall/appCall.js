@@ -19,18 +19,34 @@ export default {
 
   mode: {
     async read(argObj, metaData) {
-      if (!dynamicToolsCache.has(argObj.appType)) {
-        await loadAppTools(argObj.appType)
+      try {
+        if (!dynamicToolsCache.has(argObj.appType)) {
+          await loadAppTools(argObj.appType)
+        }
+        const tool = dynamicToolsCache.get(argObj.appType).get(argObj.id)
+        return tool.mode.read
+      } catch (err) {
+        console.error(`[appCall] 读取工具 mode.read 失败 (${argObj?.appType}/${argObj?.id}):`, err)
+        throw new Error(
+          `读取 App "${argObj?.appType}" 工具 "${argObj?.id}" 权限模式失败（可能 App 不存在或该工具不在该 App 的 appCall 中，请先用 appGetHelp 核对）。原始错误: ${err.message}`,
+          { cause: err }
+        )
       }
-      const tool = dynamicToolsCache.get(argObj.appType).get(argObj.id)
-      return tool.mode.read
     },
     async write(argObj, metaData) {
-      if (!dynamicToolsCache.has(argObj.appType)) {
-        await loadAppTools(argObj.appType)
+      try {
+        if (!dynamicToolsCache.has(argObj.appType)) {
+          await loadAppTools(argObj.appType)
+        }
+        const tool = dynamicToolsCache.get(argObj.appType).get(argObj.id)
+        return tool.mode.write
+      } catch (err) {
+        console.error(`[appCall] 读取工具 mode.write 失败 (${argObj?.appType}/${argObj?.id}):`, err)
+        throw new Error(
+          `读取 App "${argObj?.appType}" 工具 "${argObj?.id}" 权限模式失败（可能 App 不存在或该工具不在该 App 的 appCall 中，请先用 appGetHelp 核对）。原始错误: ${err.message}`,
+          { cause: err }
+        )
       }
-      const tool = dynamicToolsCache.get(argObj.appType).get(argObj.id)
-      return tool.mode.write
     }
   },
 
@@ -59,13 +75,13 @@ export default {
       return `错误：App "${appType}" 不支持 ID 为 "${id}" 的工具。请使用 appGetHelp 查询该 App 的专属工具列表。`
     }
 
-    // 权限校验：只根据会话的 allowUseTools 白名单拦截被禁用的 App 动作
+    // 权限校验：已在全局工具表中的工具必须直接调用（由外层 aiAsk.js 的 allowUseTools 统一管控），禁止借道 appCall 代理；
+    // 未进入全局表的按需 App 工具（如 svgEditor）则由外层 appCall 权限本身管控放行
     if (metaData?.config?.toolAccessMode === 'chatOnly') {
       return "当前为仅聊天模式，该工具调用已被系统拦截"
     }
-    const allowUseTools = metaData?.config?.allowUseTools
-    if (Array.isArray(allowUseTools) && !allowUseTools.includes(tool.id)) {
-      return `当前工具${tool.id}不可用，全部可用工具：[${allowUseTools.join(', ')}]`
+    if (appManager.getTools().some(t => t.id === tool.id)) {
+      return `错误：工具 "${tool.id}" 已在系统全局工具列表中，请直接调用该工具，不要通过 appCall 代理调用。`
     }
 
     // 2. 参数二次 Joi 强校验

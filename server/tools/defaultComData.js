@@ -16,6 +16,8 @@ export default function getDefaultComData(appManager) {
         workDirs: [],
         tokenCompressSwitch: true,
         autoLaunchEditor: false,
+        autoConfirmWorkspacePatch: false,
+        confirmDeleteScope: 0,
         skipConfirmTools: [],
         defaultTools: [...toolIdList],
         allowUseTools: [...toolIdList],
@@ -56,6 +58,7 @@ export default function getDefaultComData(appManager) {
     thinkStrength: "medium",
     defaultPet: "zCatBlue",
     tokenCompressSwitch: true,
-    desktopLayout: []
+    desktopLayout: [],
+    appStates: {}
   }
 }

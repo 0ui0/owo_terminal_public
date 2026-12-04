@@ -142,6 +142,7 @@ export default function () {
       const isMini = attrs.isMini !== undefined ? attrs.isMini : !!activeTab.isMini
       const isActiveWindow = attrs.isActiveWindow
       const isWide = (isHostWindow || win.isMaximized || win.width === 0) ? window.innerWidth >= 700 : win.width >= 700
+      const hasSecondRow = Boolean(activeTab.titleBar && (isMini || !isWide))
 
       return m("", {
         style: {
@@ -187,8 +188,12 @@ export default function () {
           style: {
             display: "flex",
             alignItems: "center",
-            width: "100%",
-            height: "100%",
+            ...(hasSecondRow ? {
+              margin: isMini ? `${getSize(2)}rem ${getSize(3)}rem 0` : `${getSize(2)}rem 0 0`
+            } : {
+              width: "100%",
+              height: "100%"
+            }),
             gap: isMini ? `${getSize(0.5)}rem` : `${getSize(1)}rem`,
             position: "relative",
             zIndex: 2
@@ -268,7 +273,7 @@ export default function () {
         ]),
 
         // 第二行（在标题栏胶囊内部）：窄窗时用有颜色的独立圆角胶囊容器包裹菜单栏
-        (activeTab.titleBar && (isMini || !isWide)) ? m(Box, {
+        hasSecondRow ? m(Box, {
           isBlock: true,
           style: {
             display: "block",

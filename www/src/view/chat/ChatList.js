@@ -1,12 +1,6 @@
-// 消息列表（虚拟滚动 + 历史分页滑窗淘汰）
-//
-// 核心思路：
-//   1. 账本(ledger)：维护消息分组、实测/估算高度表、前缀和坐标与二分索引
-//   2. 视口(viewport)：每次统一按当前滚动位置计算渲染区间与上下占位条，绝不留白
-//   3. 管家(steward)：负责测高、可见锚点采样、物理位置补偿与单飞分页拉取/远端页淘汰
+// 消息列表（扁平子组件拼装，私有分组与导航辅助函数留在组件内部，chatData 仅保留跨组件共用方法）
 
 import chatData from "./chatData.js"
-import comData from "../../comData/comData.js"
 import settingData from "../setting/settingData.js"
 import ChatItem from "./ChatItem.js"
 import ChatTasks from "./ChatTasks.js"
@@ -18,1463 +12,788 @@ import IconTag from "../common/iconTag.js"
 import getColor from "../common/getColor.js"
 import getSize from "../common/getSize.js"
 import { trs } from "../common/i18n.js"
-import ChatListScrollBar from "./ChatListScrollBar.js"
+import ScrollBox from "../scrollBox/scrollBox.js"
+import scrollBoxData from "../scrollBox/scrollBoxData.js"
+import createRowsSource from "../scrollBox/rowsSource.js"
+import createChatScrollBarConfig from "./ChatListScrollBar.js"
 
-const BUFFER_ITEMS = 8 // 视口上下各多渲染 8 组，防止快速滚动露白
-const ESTIMATED_HEIGHT = 100 // 未测消息的初始估算高度（px）
-const SENTINEL_HEIGHT = "0.1rem" // 末尾哨兵非零高度，避免末项外边距折叠
-const SEED_SAMPLES = 10 // 取样前 10 条真实消息均值作为后续估算高度
-const SEED_MIN = 60
-const SEED_MAX = 600
-const GESTURE_MS = 300 // 用户手势静默期（ms），期间不做反向补偿
-const SETTLE_MS = 320 // 手势停下后补一次静态对齐的延迟（ms）
-const MIN_VIEW_HEIGHT = 600 // 视口高度尚未测得时的默认一屏高度（px）
-const COMPACT_WIDTH = 560 // 列表容器窄于该宽度（px）时切为紧凑双行顶栏（兼容移动端与小浮窗）
-const MAX_CACHED_PAGES = 12 // 分页滑窗上限：只保留离视口最近的 12 页（外加第 0 页），远端旧页释放回占位符
+const PLACEHOLDER_MIN_HEIGHT_PX = 360
+const COMPACT_WIDTH = 560
 
-// ========== 一、纯函数区（无状态） ==========
+// ========== 顶部渐变淡出蒙层 ==========
+const TopFadeMask = () => ({
+  view() {
+    return m("", {
+      style: {
+        position: "absolute",
+        top: `${getSize(0)}rem`,
+        left: `${getSize(0)}rem`,
+        right: `${getSize(0)}rem`,
+        height: `${getSize(24)}rem`,
+        background: `linear-gradient(to bottom, ${getColor("消息列表背景")} 0%, ${getColor("消息列表背景")}cc 45%, ${getColor("消息列表背景")}00 100%)`,
+        WebkitMaskImage: `linear-gradient(to right, transparent 0%, #000 ${getSize(6)}rem, #000 calc(100% - ${getSize(6)}rem), transparent 100%)`,
+        maskImage: `linear-gradient(to right, transparent 0%, #000 ${getSize(6)}rem, #000 calc(100% - ${getSize(6)}rem), transparent 100%)`,
+        pointerEvents: "none",
+        zIndex: 5
+      }
+    })
+  }
+})
 
-// 分组唯一键：附加首条消息 uuid 防跨分页边界重复 key
-const getGroupKey = (group) => group.isTaskProcess
-  ? `${group.id}_${group.chats[0].uuid}`
-  : group.toolCallGroupId
-    ? `${group.toolCallGroupId}_${group.chats[0].uuid}`
-    : group.chats[0].uuid
+// ========== 顶部导航按钮（消息列表 / 返回上级） ==========
+const ChatListNavBtn = () => ({
+  view({ attrs }) {
+    const { chatList, listId, onUnlockFn } = attrs
+    if (chatList.id === 0) {
+      return m(Box, {
+        isBtn: true,
+        style: {
+          pointerEvents: "auto",
+          flexShrink: 0,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: `${getSize(11)}rem`,
+          height: `${getSize(11)}rem`,
+          background: getColor("main").back,
+          color: getColor("main").front,
+          padding: 0,
+          margin: 0,
+          borderRadius: "50%",
+          boxShadow: `0 ${getSize(0.25)}rem ${getSize(1)}rem rgba(0,0,0,0.08)`
+        },
+        ext: {
+          title: trs("通用/消息列表", { cn: "消息列表", en: "Message List" })
+        },
+        onclick: () => onUnlockFn(listId)
+      }, m("span", { style: { display: "flex", alignItems: "center" } },
+        m.trust(window.iconPark.getIcon("ListTwo", {
+          fill: getColor("main").front,
+          size: `${getSize(5)}rem`
+        }))
+      ))
+    }
 
-// 通信角色：严格以权威字段 chat.ask.role 为准，缺失时按 chat.group 分类兼容
-const getMsgRole = (chat) => {
-  if (chat.ask && chat.ask.role) {
-    return chat.ask.role
+    return m("", {
+      style: {
+        pointerEvents: "auto",
+        flexShrink: 0,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: `${getSize(1)}rem`,
+        padding: `${getSize(1)}rem`,
+        borderRadius: `${getSize(8)}rem`,
+        background: getColor("gray_3").back,
+        color: getColor("gray_3").front,
+        boxShadow: `0 ${getSize(0.25)}rem ${getSize(1)}rem rgba(0,0,0,0.08)`
+      }
+    }, [
+      m(Box, {
+        isBtn: true,
+        style: {
+          flexShrink: 0,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: `${getSize(9)}rem`,
+          height: `${getSize(9)}rem`,
+          background: getColor("main").back,
+          color: getColor("main").front,
+          padding: 0,
+          margin: 0,
+          borderRadius: "50%"
+        },
+        ext: {
+          title: trs("通用/返回上一级", { cn: "返回上一级", en: "Back to Parent" })
+            + "(" + trs("通用/子会话", { cn: "子会话", en: "Sub Session" }) + " " + chatList.id + ")"
+        },
+        onclick: () => onUnlockFn(listId)
+      }, m("span", { style: { display: "flex", alignItems: "center" } },
+        m.trust(window.iconPark.getIcon("Return", {
+          fill: getColor("main").front,
+          size: `${getSize(5)}rem`
+        }))
+      )),
+      m("span", {
+        style: {
+          paddingRight: `${getSize(2)}rem`,
+          fontSize: `${getSize(3)}rem`,
+          whiteSpace: "nowrap"
+        }
+      }, `#${chatList.id}`)
+    ])
   }
-  if (chat.group === "user") {
-    return "user"
+})
+
+// ========== 顶部当前提问预览气泡 ==========
+const ChatListUserBubble = () => ({
+  view({ attrs }) {
+    const { activeGroup, isCompactBool, onJumpUserFn } = attrs
+    if (!activeGroup) {
+      return null
+    }
+    const rawTextStr = activeGroup.chats[0].content || ""
+    const previewStr = rawTextStr.length > 100 ? rawTextStr.slice(0, 100) + "..." : rawTextStr
+
+    return m(IconTag, {
+      iconName: "Message",
+      isBtn: true,
+      bgColor: "transparent",
+      fgColor: getColor("消息列表前景"),
+      iconConfig: { size: `${getSize(5)}rem` },
+      styleExt: {
+        pointerEvents: "auto",
+        width: "fit-content",
+        maxWidth: isCompactBool ? "100%" : `${getSize(50)}rem`,
+        minWidth: 0,
+        margin: 0,
+        background: "transparent",
+        border: "none",
+        boxShadow: "none",
+        color: getColor("消息列表前景"),
+        fontSize: `${getSize(4)}rem`,
+        display: "flex",
+        alignItems: "center",
+        gap: `${getSize(1)}rem`,
+        cursor: "pointer",
+        textAlign: "left"
+      },
+      ext: {
+        title: trs("通用/点击跳转", { cn: "点击跳转至该消息", en: "Click to jump to this message" }),
+        onclick: onJumpUserFn
+      }
+    }, [
+      m("span", {
+        style: {
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          flex: 1,
+          minWidth: 0
+        }
+      }, previewStr)
+    ])
   }
-  if (chat.group === "agent") {
-    return "assistant"
+})
+
+// ========== 顶部悬浮栏（返回/列表按钮 + 当前提问气泡 + 任务进度） ==========
+const ChatListHeader = () => {
+  const unlockChildList = async (listIdNum) => {
+    chatData.getSessionState(listIdNum).lockedListId = null
+    try {
+      await settingData.fnCall("updateListConfig", [listIdNum, { lockedListId: null }])
+    } catch (err) {
+      console.error("[ChatList] 取消锁定子会话失败", err)
+    }
+    m.redraw()
   }
-  if (chat.group === "tip") {
-    return "tool"
+
+  return {
+    view({ attrs }) {
+      const { chatList, listId, activeGroup, isCompactBool, onHeightChangeFn, onJumpUserFn } = attrs
+      const tasksNode = m("", {
+        style: { minWidth: 0, display: "flex", justifyContent: "flex-end" }
+      }, m(ChatTasks, { chatList, isCompact: isCompactBool }))
+
+      return m("", {
+        style: {
+          position: "absolute",
+          top: `${getSize(0)}rem`,
+          left: `${getSize(0)}rem`,
+          right: `${getSize(0)}rem`,
+          zIndex: 20,
+          pointerEvents: "none",
+          padding: `${getSize(2)}rem`,
+          display: "flex",
+          flexDirection: "column",
+          gap: `${getSize(1)}rem`
+        },
+        oncreate: (v) => onHeightChangeFn(v.dom.offsetHeight),
+        onupdate: (v) => onHeightChangeFn(v.dom.offsetHeight)
+      }, [
+        m("", {
+          style: isCompactBool
+            ? { display: "flex", alignItems: "center", gap: `${getSize(2)}rem`, minWidth: 0 }
+            : { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", minWidth: 0 }
+        }, [
+          m("", { style: { display: "flex", alignItems: "center", flexShrink: 0 } },
+            m(ChatListNavBtn, { chatList, listId, onUnlockFn: unlockChildList })
+          ),
+          m("", { style: { minWidth: 0, maxWidth: "100%", display: "flex", justifyContent: "center" } },
+            m(ChatListUserBubble, { activeGroup, isCompactBool, onJumpUserFn })
+          ),
+          !isCompactBool ? tasksNode : null
+        ]),
+        isCompactBool ? tasksNode : null
+      ])
+    }
   }
-  return "system"
 }
 
-const hasToolCalls = (chat) => Boolean(
-  (chat.toolCalls && chat.toolCalls.length)
-  || (chat.ask && chat.ask.toolCalls && chat.ask.toolCalls.length)
-  || (chat.ask && chat.ask.tool_call_id)
-)
+// ========== 右下角悬浮快捷按钮（回到底部 + 回到顶部） ==========
+const ChatListFloatBtns = () => {
+  let hoverBottomBool = false
+  let hoverTopBool = false
 
-const getProcId = (chat) => (chat.procId || (chat.ask && chat.ask.procId) || "")
-
-const isFinalReplyGroup = (group) => !group.toolCallGroupId
-  && getMsgRole(group.chats[0]) === "assistant"
-  && !hasToolCalls(group.chats[0])
-
-// 将平铺消息数组编译为分组数组：先聚合连续 toolCallGroupId，再按 procId 折叠过程消息
-const buildGroups = (listDataArr) => {
-  const rawGroupsArr = []
-  let currentToolGroup = null
-
-  for (let idx = 0; idx < listDataArr.length; idx++) {
-    const chat = listDataArr[idx]
-    const toolCallGroupId = chat.ask ? chat.ask.toolCallGroupId : ""
-    if (toolCallGroupId) {
-      if (currentToolGroup && currentToolGroup.toolCallGroupId === toolCallGroupId) {
-        currentToolGroup.chats.push(chat)
-      } else {
-        currentToolGroup = {
-          startIndex: idx,
-          toolCallGroupId,
-          chats: [chat]
-        }
-        rawGroupsArr.push(currentToolGroup)
+  return {
+    onremove() {
+      hoverBottomBool = false
+      hoverTopBool = false
+    },
+    view({ attrs }) {
+      const { atBottomBool, isAwayFromTopBool, unreadCountNum, onToBottomFn, onToTopFn } = attrs
+      const hasUnreadBool = unreadCountNum > 0
+      const btnBaseStyle = {
+        position: "absolute",
+        right: `${getSize(4)}rem`,
+        width: `${getSize(8)}rem`,
+        height: `${getSize(8)}rem`,
+        borderRadius: "50%",
+        zIndex: 100,
+        cursor: "pointer",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        boxShadow: `0 ${getSize(1)}rem ${getSize(4)}rem rgba(0,0,0,0.15)`,
+        transition: "opacity 0.2s ease"
       }
-    } else {
-      currentToolGroup = null
-      rawGroupsArr.push({
-        startIndex: idx,
-        toolCallGroupId: "",
-        chats: [chat]
+
+      return [
+        // 回到底部按钮
+        !atBottomBool ? m("", {
+          style: {
+            ...btnBaseStyle,
+            bottom: `${getSize(4)}rem`,
+            background: hasUnreadBool ? getColor("yellow_1").back : getColor("main").back,
+            color: hasUnreadBool ? getColor("yellow_1").front : getColor("main").front,
+            opacity: hoverBottomBool ? 1 : 0.85
+          },
+          onpointerenter: () => { hoverBottomBool = true },
+          onpointerleave: () => { hoverBottomBool = false },
+          onclick: (e) => {
+            e.stopPropagation()
+            hoverBottomBool = false
+            onToBottomFn()
+          }
+        }, [
+          m.trust(window.iconPark.getIcon("Down", {
+            size: `${getSize(5)}rem`,
+            fill: hasUnreadBool ? getColor("yellow_1").front : getColor("main").front
+          })),
+          hasUnreadBool ? m("", {
+            style: {
+              position: "absolute",
+              top: `-${getSize(1)}rem`,
+              right: `-${getSize(1)}rem`,
+              background: getColor("red_1").back,
+              color: getColor("red_1").front,
+              fontSize: `${getSize(3)}rem`,
+              lineHeight: `${getSize(4)}rem`,
+              padding: `${getSize(0)}rem ${getSize(1)}rem`,
+              borderRadius: `${getSize(8)}rem`,
+              boxShadow: `0 ${getSize(0.25)}rem ${getSize(1)}rem rgba(0,0,0,0.08)`,
+              minWidth: `${getSize(4)}rem`,
+              textAlign: "center"
+            }
+          }, unreadCountNum > 99 ? "99+" : unreadCountNum) : null
+        ]) : null,
+
+        // 回到顶部按钮
+        isAwayFromTopBool ? m("", {
+          style: {
+            ...btnBaseStyle,
+            bottom: `${getSize(14)}rem`,
+            background: getColor("gray_3").back,
+            color: getColor("gray_3").front,
+            opacity: hoverTopBool ? 1 : 0.85
+          },
+          onpointerenter: () => { hoverTopBool = true },
+          onpointerleave: () => { hoverTopBool = false },
+          onclick: (e) => {
+            e.stopPropagation()
+            hoverTopBool = false
+            onToTopFn()
+          }
+        }, m.trust(window.iconPark.getIcon("Up", {
+          size: `${getSize(5)}rem`,
+          fill: getColor("gray_3").front
+        }))) : null
+      ]
+    }
+  }
+}
+
+// ========== 单条消息分组渲染 ==========
+const ChatListRow = () => ({
+  view({ attrs }) {
+    const { group, listId, chatList, isReplyingBool } = attrs
+
+    if (group.isTaskProcess) {
+      return m(TaskProcessGroup, {
+        groups: group.processGroups,
+        listId,
+        isReplying: isReplyingBool && Boolean(chatList.procId) && group.id === "proc_" + chatList.procId
       })
     }
-  }
 
-  const groupsArr = []
-  let i = 0
-  while (i < rawGroupsArr.length) {
-    const group = rawGroupsArr[i]
-    const procIdStr = getProcId(group.chats[0])
-    if (procIdStr && !isFinalReplyGroup(group)) {
-      const processGroupsArr = []
-      while (i < rawGroupsArr.length && getProcId(rawGroupsArr[i].chats[0]) === procIdStr) {
-        processGroupsArr.push(rawGroupsArr[i])
-        i++
-      }
-      // 末条 AI 回复及其后的收尾提示挪出折叠组外单独展示
-      let tailStartNum = -1
-      for (let k = processGroupsArr.length - 1; k >= 0; k--) {
-        if (getMsgRole(processGroupsArr[k].chats[0]) === "assistant") {
-          tailStartNum = k
-          break
+    if (group.toolCallGroupId) {
+      return m(ToolCallGroup, {
+        key: group.toolCallGroupId,
+        chats: group.chats
+      })
+    }
+
+    if (group.chats[0].isPlaceholder) {
+      return m("", {
+        style: {
+          width: "100%",
+          height: "55vh",
+          minHeight: `${PLACEHOLDER_MIN_HEIGHT_PX}px`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          pointerEvents: "none",
+          userSelect: "none"
         }
-      }
-      const tailGroupsArr = tailStartNum < 0 ? [] : processGroupsArr.splice(tailStartNum)
-      const hasToolsBool = processGroupsArr.some(tg =>
-        tg.toolCallGroupId || tg.chats.some(c => getMsgRole(c) === "tool" || hasToolCalls(c))
-      )
-      if (hasToolsBool && processGroupsArr.length > 0) {
-        groupsArr.push({
-          isTaskProcess: true,
-          startIndex: processGroupsArr[0].startIndex,
-          processGroups: processGroupsArr,
-          id: "proc_" + procIdStr,
-          chats: [processGroupsArr[0].chats[0]]
+      }, m("span", {
+        style: {
+          whiteSpace: "nowrap",
+          color: getColor("消息列表前景"),
+          opacity: 0.45,
+          fontSize: `${getSize(4)}rem`,
+          letterSpacing: `${getSize(0.5)}rem`
+        }
+      }, trs("通用/加载中", { cn: "加载中...", en: "Loading..." })))
+    }
+
+    return group.chats.map((chat) => m(ChatItem, { key: chat.uuid, chat, listId }))
+  }
+})
+
+// ========== 底部动态区（流式思考中 + 待确认指令） ==========
+const ChatListFooter = () => ({
+  view({ attrs }) {
+    const { chatList, listId, isReplyingBool, pendingConfirmsArr } = attrs
+    return [
+      ...(isReplyingBool ? [
+        m(ChatItem, {
+          key: "__preparing__",
+          chat: {
+            group: "preparing",
+            content: chatList.streamDisplayContent || chatList.streamChunks,
+            reasoning: chatList.streamReasoningChunks,
+            timestamp: Date.now()
+          },
+          listId
         })
-      } else {
-        processGroupsArr.forEach(tg => groupsArr.push(tg))
-      }
-      tailGroupsArr.forEach(tg => groupsArr.push(tg))
-      continue
-    }
-    groupsArr.push(group)
-    i++
+      ] : []),
+      ...pendingConfirmsArr.map((confirmCmd) => m(ChatConfirm, {
+        key: confirmCmd.id || confirmCmd.uuid,
+        confirmCmd,
+        chatList
+      }))
+    ]
   }
-  return groupsArr
-}
+})
 
-// 二分查找升序序列中最后一个 <= targetVal 的下标，找不到返回 -1
-const findLastIndex = (lengthNum, targetVal, valueAtFn) => {
-  let lowNum = 0
-  let highNum = lengthNum - 1
-  let resultNum = -1
-  while (lowNum <= highNum) {
-    const midNum = (lowNum + highNum) >> 1
-    if (valueAtFn(midNum) <= targetVal) {
-      resultNum = midNum
-      lowNum = midNum + 1
-    } else {
-      highNum = midNum - 1
-    }
-  }
-  return resultNum
-}
-
+// ========== 主组件：ChatList ==========
 export default () => {
-  let activeListIdNum = -1
-  let listDom = null
-  let headerDom = null
-  let sentinelDom = null
-  let resizeObserver = null
-  let dataSignatureStr = ""
-  let lastMessageCountNum = 0
-  let isHoveredBottomBool = false
-  let isHoveredTopBool = false
-  let isDestroyedBool = false
+  let currentListIdNum = -1
+  let rowsSource = null
+  let stickyTopPxNum = 0
+  let viewportWNum = 0
+  let atBottomBool = true
+  let isAwayFromTopBool = false
+  let activeUserIdxNum = -1
+  let stateRedrawTimerNum = 0
+  let destroyedBool = false
 
-  // ========== 二、账本（高度表 + 前缀和 + 二分索引） ==========
-  const ledger = {
-    groups: [],
-    offsets: [],
-    heights: {},
-    userGroups: [],
-    latestProcess: -1,
-    seedSum: 0,
-    seedCount: 0,
-    estimated: ESTIMATED_HEIGHT,
+  const scrollBarConfig = createChatScrollBarConfig({
+    getRowsSourceFn: () => rowsSource,
+    getStickyTopPxFn: () => stickyTopPxNum
+  })
 
-    estimate(group) {
-      return group.chats[0].isPlaceholder ? ESTIMATED_HEIGHT : this.estimated
-    },
+  // 组件私有分组与检索辅助方法
+  const getGroupKey = (group) => group.isTaskProcess
+    ? `${group.id}_${group.chats[0].uuid}`
+    : group.toolCallGroupId
+      ? `${group.toolCallGroupId}_${group.chats[0].uuid}`
+      : group.chats[0].uuid
 
-    seed(advanceNum) {
-      if (this.seedCount >= SEED_SAMPLES) {
-        return
-      }
-      this.seedSum += advanceNum
-      this.seedCount++
-      if (this.seedCount === SEED_SAMPLES) {
-        this.estimated = Math.min(Math.max(this.seedSum / this.seedCount, SEED_MIN), SEED_MAX)
-      }
-    },
-
-    rebuild(fromIndexNum) {
-      let sumNum = fromIndexNum === 0 ? 0 : this.offsets[fromIndexNum]
-      for (let i = fromIndexNum; i < this.groups.length; i++) {
-        this.offsets[i] = sumNum
-        sumNum += this.heights[getGroupKey(this.groups[i])] || this.estimate(this.groups[i])
-      }
-      this.offsets.length = this.groups.length + 1
-      this.offsets[this.groups.length] = sumNum
-    },
-
-    indexAt(contentTopNum) {
-      return Math.max(0, findLastIndex(this.groups.length, contentTopNum, (i) => this.offsets[i]))
-    },
-
-    indexAtFlat(flatIndexNum) {
-      return findLastIndex(this.groups.length, flatIndexNum, (i) => this.groups[i].startIndex)
-    },
-
-    userIndexAt(contentTopNum) {
-      const idxNum = findLastIndex(this.userGroups.length, contentTopNum, (i) => this.offsets[this.userGroups[i]])
-      return idxNum < 0 ? -1 : this.userGroups[idxNum]
-    },
-
-    load(listDataArr) {
-      this.groups = buildGroups(listDataArr)
-      this.userGroups = []
-      this.latestProcess = -1
-      for (let i = 0; i < this.groups.length; i++) {
-        if (this.groups[i].chats[0].group === "user") {
-          this.userGroups.push(i)
-        }
-        if (this.groups[i].isTaskProcess) {
-          this.latestProcess = i
-        }
-      }
-      this.rebuild(0)
-    },
-
-    clear() {
-      this.heights = {}
-      this.groups = []
-      this.offsets = []
-      this.userGroups = []
-      this.latestProcess = -1
-      this.seedSum = 0
-      this.seedCount = 0
-      this.estimated = ESTIMATED_HEIGHT
+  const getGroupFlatRange = (group) => {
+    const firstFlatNum = group.startIndex
+    const lastSubGroup = group.isTaskProcess
+      ? group.processGroups[group.processGroups.length - 1]
+      : group
+    return {
+      firstFlatNum,
+      lastFlatNum: lastSubGroup.startIndex + lastSubGroup.chats.length - 1
     }
   }
 
-  // ========== 三、视口（渲染范围 + 上下占位条） ==========
-  const viewport = {
-    start: 0,
-    end: -1,
-    topPad: 0,
-    bottomPad: 0,
-    height: 0,
-    width: 0,
-    sticky: 0,
-    activeUser: -1,
-
-    padsOnly() {
-      if (this.end < this.start || ledger.groups.length === 0) {
-        this.topPad = 0
-        this.bottomPad = 0
-        return
+  const buildChatGroups = (listDataArr) => {
+    const getMsgRole = (chat) => {
+      if (chat.ask && chat.ask.role) {
+        return chat.ask.role
       }
-      this.topPad = ledger.offsets[this.start]
-      this.bottomPad = ledger.offsets[ledger.groups.length] - ledger.offsets[this.end + 1]
-    },
-
-    // 统一按当前滚动位置重算渲染区间并夹紧到合法范围，彻底杜绝白屏
-    recompute(scrollTopNum) {
-      if (ledger.groups.length === 0) {
-        this.start = 0
-        this.end = -1
-        this.padsOnly()
-        return
+      if (chat.group === "user") {
+        return "user"
       }
-      const contentTopNum = Math.max(0, scrollTopNum - this.sticky)
-      const firstIndexNum = ledger.indexAt(contentTopNum)
-      const lastIndexNum = ledger.indexAt(contentTopNum + Math.max(this.height, MIN_VIEW_HEIGHT))
-      this.start = Math.max(0, firstIndexNum - BUFFER_ITEMS)
-      this.end = Math.min(ledger.groups.length - 1, Math.max(lastIndexNum, firstIndexNum) + BUFFER_ITEMS)
-      if (this.end < this.start) {
-        this.end = Math.min(ledger.groups.length - 1, this.start + BUFFER_ITEMS * 2)
+      if (chat.group === "agent") {
+        return "assistant"
       }
-      this.padsOnly()
+      if (chat.group === "tip") {
+        return "tool"
+      }
+      return "system"
     }
-  }
+    const hasToolCalls = (chat) => Boolean(
+      chat.ask && (
+        (Array.isArray(chat.ask.toolCalls) && chat.ask.toolCalls.length > 0)
+        || Boolean(chat.ask.tool_call_id)
+        || (
+          chat.ask.content
+          && typeof chat.ask.content === "object"
+          && Array.isArray(chat.ask.content.sysCalls)
+          && chat.ask.content.sysCalls.length > 0
+        )
+      )
+    )
+    const isFinalReplyGroup = (group) => !group.toolCallGroupId
+      && getMsgRole(group.chats[0]) === "assistant"
+      && !hasToolCalls(group.chats[0])
 
-  // ========== 四、管家（测高 + 可见锚点采样 + 位置补偿 + 单飞拉页/淘汰） ==========
-  const steward = {
-    pos: 0,
-    written: -1,
-    anchorIndex: -1,
-    anchorFlat: -1,
-    anchorOffset: 0,
-    lastUserAt: 0,
-    settleTimer: 0,
-    loadTimer: 0,
-    initTimer1: 0,
-    initTimer2: 0,
-    dragging: false,
-    fetching: new Set(),
-    doms: {},
-
-    // 用相邻兄弟 offsetTop 差测量真实占位高度（含项间距）
-    measure() {
-      let changedFromNum = ledger.offsets.length
-      for (let i = viewport.start; i <= viewport.end; i++) {
-        const group = ledger.groups[i]
-        const keyStr = getGroupKey(group)
-        const dom = this.doms[keyStr]
-        if (!dom) {
-          continue
+    const rawGroupsArr = []
+    let lastToolGroupIdxNum = -1
+    let lastPlaceholderGroupIdxNum = -1
+    for (let idxNum = 0; idxNum < listDataArr.length; idxNum++) {
+      const chat = listDataArr[idxNum]
+      if (chat.isPlaceholder) {
+        lastToolGroupIdxNum = -1
+        const prevGroup = lastPlaceholderGroupIdxNum >= 0 ? rawGroupsArr[lastPlaceholderGroupIdxNum] : null
+        if (prevGroup && prevGroup.chats[0].pageIndex === chat.pageIndex) {
+          prevGroup.chats.push(chat)
+        } else {
+          rawGroupsArr.push({ startIndex: idxNum, toolCallGroupId: "", chats: [chat] })
+          lastPlaceholderGroupIdxNum = rawGroupsArr.length - 1
         }
-        const nextGroup = ledger.groups[i + 1]
-        const nextDom = nextGroup ? (this.doms[getGroupKey(nextGroup)] || sentinelDom) : sentinelDom
-        if (!nextDom || nextDom === dom) {
-          continue
-        }
-        const advanceNum = nextDom.offsetTop - dom.offsetTop
-        if (advanceNum <= 0 || ledger.heights[keyStr] === advanceNum) {
-          continue
-        }
-        if (ledger.heights[keyStr] === undefined && !group.chats[0].isPlaceholder) {
-          ledger.seed(advanceNum)
-        }
-        ledger.heights[keyStr] = advanceNum
-        if (i < changedFromNum) {
-          changedFromNum = i
-        }
-      }
-      if (changedFromNum < ledger.offsets.length) {
-        ledger.rebuild(changedFromNum)
-        return true
-      }
-      return false
-    },
-
-    // 遍历当前渲染区间，锁定第一个真正在视口内可见的卡片作为锚点
-    sample() {
-      if (!listDom || ledger.groups.length === 0 || viewport.end < viewport.start) {
-        this.anchorIndex = -1
-        this.anchorFlat = -1
-        this.anchorOffset = 0
-        return
-      }
-      const listRect = listDom.getBoundingClientRect()
-      const visibleTopNum = listRect.top + viewport.sticky
-      for (let i = viewport.start; i <= viewport.end; i++) {
-        const dom = this.doms[getGroupKey(ledger.groups[i])]
-        if (!dom) {
-          continue
-        }
-        const rect = dom.getBoundingClientRect()
-        if (rect.bottom <= visibleTopNum || rect.top >= listRect.bottom) {
-          continue
-        }
-        this.anchorIndex = i
-        this.anchorFlat = ledger.groups[i].startIndex
-        this.anchorOffset = rect.top - listRect.top
-        return
-      }
-      this.anchorIndex = -1
-      this.anchorFlat = -1
-      this.anchorOffset = 0
-    },
-
-    // 滚动位置修正：流式贴底优先，其次按锚点像素差对冲上方高度变化
-    regulate(forceBool = false) {
-      if (!listDom || ledger.groups.length === 0) {
-        return
-      }
-
-      const currentList = comData.getChatList(activeListIdNum)
-      if (currentList && currentList.replying && chatData.chatListScrollAtBottom(activeListIdNum)) {
-        listDom.scrollTop = listDom.scrollHeight - listDom.clientHeight
-        this.pos = listDom.scrollTop
-        this.written = listDom.scrollTop
-        viewport.recompute(this.pos)
-        this.sample()
-        return
-      }
-
-      if (!forceBool && Date.now() - this.lastUserAt < GESTURE_MS) {
-        return
-      }
-
-      if (this.anchorIndex < 0 || this.anchorIndex >= ledger.groups.length) {
-        return
-      }
-      const anchorDom = this.doms[getGroupKey(ledger.groups[this.anchorIndex])]
-      if (!anchorDom) {
-        return
-      }
-      const deltaNum = anchorDom.getBoundingClientRect().top - listDom.getBoundingClientRect().top - this.anchorOffset
-      if (Math.abs(deltaNum) < 0.5) {
-        return
-      }
-      listDom.scrollTop += deltaNum
-      this.pos = listDom.scrollTop
-      this.written = listDom.scrollTop
-      viewport.recompute(this.pos)
-      this.sample()
-    },
-
-    clearTimers() {
-      clearTimeout(this.loadTimer)
-      clearTimeout(this.settleTimer)
-      clearTimeout(this.initTimer1)
-      clearTimeout(this.initTimer2)
-      this.loadTimer = 0
-      this.settleTimer = 0
-      this.initTimer1 = 0
-      this.initTimer2 = 0
-    },
-
-    clear() {
-      this.doms = {}
-      this.fetching.clear()
-      this.pos = 0
-      this.written = -1
-      this.anchorIndex = -1
-      this.anchorFlat = -1
-      this.anchorOffset = 0
-      this.dragging = false
-      viewport.activeUser = -1
-    }
-  }
-
-  // ========== 五、分页滑窗淘汰与按需拉页 ==========
-
-  // 释放离当前视口最远的旧页，避免超长会话持续翻页导致原文缓存无限膨胀
-  const evictFarPages = (listIdNum) => {
-    const rows = chatData.chatLists[listIdNum]
-    if (!rows || !rows.allCount) {
-      return
-    }
-    const loadedPagesArr = Object.keys(rows.pages).map(Number)
-    if (loadedPagesArr.length <= MAX_CACHED_PAGES) {
-      return
-    }
-    const centerGroup = ledger.groups[(viewport.start + viewport.end) >> 1]
-    const centerFlatNum = centerGroup ? centerGroup.startIndex : rows.allCount - 1
-    const centerPageNum = Math.floor((rows.allCount - 1 - centerFlatNum) / rows.limit)
-
-    // 当前视口正在展示的页、第 0 页（最新页）、在途页均不淘汰
-    const protectedSet = new Set([0, ...steward.fetching])
-    for (let i = viewport.start; i <= viewport.end; i++) {
-      protectedSet.add(Math.floor((rows.allCount - 1 - ledger.groups[i].startIndex) / rows.limit))
-    }
-
-    const candidatesArr = loadedPagesArr
-      .filter(p => !protectedSet.has(p))
-      .sort((a, b) => Math.abs(b - centerPageNum) - Math.abs(a - centerPageNum))
-
-    let remainNum = loadedPagesArr.length
-    for (let i = 0; i < candidatesArr.length && remainNum > MAX_CACHED_PAGES; i++) {
-      delete rows.pages[candidatesArr[i]]
-      remainNum--
-    }
-  }
-
-  // 挑选下一个待拉取页码：拖拽期间暂缓拉页；其余时候优先视口内离中心最近的占位页，其次上方两屏内预拉页
-  const pickNextPageNum = () => {
-    if (isDestroyedBool || steward.dragging || steward.fetching.size > 0 || ledger.groups.length === 0) {
-      return -1
-    }
-    const centerNum = (viewport.start + viewport.end) >> 1
-    let targetIdxNum = -1
-    let prefetchIdxNum = -1
-    const scanStartNum = ledger.indexAt(Math.max(0, steward.pos - viewport.sticky - viewport.height * 2))
-
-    for (let i = scanStartNum; i <= viewport.end; i++) {
-      const chat = ledger.groups[i].chats[0]
-      if (!chat.isPlaceholder || chat.pageIndex === undefined) {
         continue
       }
-      if (i >= viewport.start) {
-        if (targetIdxNum < 0 || Math.abs(i - centerNum) < Math.abs(targetIdxNum - centerNum)) {
-          targetIdxNum = i
+      lastPlaceholderGroupIdxNum = -1
+      const toolCallGroupIdStr = chat.ask ? (chat.ask.toolCallGroupId || "") : ""
+      if (toolCallGroupIdStr) {
+        if (lastToolGroupIdxNum >= 0 && rawGroupsArr[lastToolGroupIdxNum].toolCallGroupId === toolCallGroupIdStr) {
+          rawGroupsArr[lastToolGroupIdxNum].chats.push(chat)
+        } else {
+          rawGroupsArr.push({ startIndex: idxNum, toolCallGroupId: toolCallGroupIdStr, chats: [chat] })
+          lastToolGroupIdxNum = rawGroupsArr.length - 1
         }
-      } else if (prefetchIdxNum < 0) {
-        prefetchIdxNum = i
+      } else {
+        lastToolGroupIdxNum = -1
+        rawGroupsArr.push({ startIndex: idxNum, toolCallGroupId: "", chats: [chat] })
       }
     }
-    const pickIdxNum = targetIdxNum >= 0 ? targetIdxNum : prefetchIdxNum
-    return pickIdxNum < 0 ? -1 : ledger.groups[pickIdxNum].chats[0].pageIndex
-  }
 
-  const scheduleLoadPages = () => {
-    clearTimeout(steward.loadTimer)
-    steward.loadTimer = setTimeout(async () => {
-      const pageIndexNum = pickNextPageNum()
-      if (pageIndexNum < 0) {
-        return
-      }
-      const listIdNum = activeListIdNum
-      steward.fetching.add(pageIndexNum)
-      try {
-        await chatData.chatLists[listIdNum].pull(pageIndexNum)
-        if (isDestroyedBool || listIdNum !== activeListIdNum) {
-          steward.fetching.delete(pageIndexNum)
-          return
+    const groupsArr = []
+    let iNum = 0
+    while (iNum < rawGroupsArr.length) {
+      const group = rawGroupsArr[iNum]
+      const procIdStr = group.chats[0].procId || ""
+      if (procIdStr && !isFinalReplyGroup(group)) {
+        const processGroupsArr = []
+        while (iNum < rawGroupsArr.length && (rawGroupsArr[iNum].chats[0].procId || "") === procIdStr) {
+          processGroupsArr.push(rawGroupsArr[iNum])
+          iNum++
         }
-        evictFarPages(listIdNum)
-        chatData.getHistoryList(listIdNum)
-        m.redraw()
-      } catch (err) {
-        console.error("[ChatList] 分页拉取失败", err)
+        let tailStartNum = -1
+        for (let kNum = processGroupsArr.length - 1; kNum >= 0; kNum--) {
+          if (getMsgRole(processGroupsArr[kNum].chats[0]) === "assistant") {
+            tailStartNum = kNum
+            break
+          }
+        }
+        const tailGroupsArr = tailStartNum < 0 ? [] : processGroupsArr.splice(tailStartNum)
+        const hasToolsBool = processGroupsArr.some((tg) =>
+          Boolean(tg.toolCallGroupId) || tg.chats.some((c) => getMsgRole(c) === "tool" || hasToolCalls(c))
+        )
+        if (hasToolsBool && processGroupsArr.length > 0) {
+          groupsArr.push({
+            isTaskProcess: true,
+            startIndex: processGroupsArr[0].startIndex,
+            processGroups: processGroupsArr,
+            id: "proc_" + procIdStr,
+            chats: [processGroupsArr[0].chats[0]]
+          })
+        } else {
+          processGroupsArr.forEach((tg) => groupsArr.push(tg))
+        }
+        tailGroupsArr.forEach((tg) => groupsArr.push(tg))
+        continue
       }
-      steward.fetching.delete(pageIndexNum)
-      if (!isDestroyedBool && listIdNum === activeListIdNum) {
-        scheduleLoadPages()
-      }
-    }, 0)
+      groupsArr.push(group)
+      iNum++
+    }
+    return groupsArr
   }
 
-  // 数据同步：会话切换或数据变化时重建账本，并按锚点高度差对冲滚动位置
-  const syncData = (chatList) => {
-    const listIdNum = chatList.id
-    const listDataArr = chatData.computedLists[listIdNum] || chatData.list
-    const pagesObj = chatData.chatLists[listIdNum] ? chatData.chatLists[listIdNum].pages : {}
-    const signatureStr = `${listIdNum}_${listDataArr.length}_${listDataArr.length > 0 ? listDataArr[0].uuid : ""}_${listDataArr.length > 0 ? listDataArr[listDataArr.length - 1].uuid : ""}_${Object.keys(pagesObj).join(",")}`
+  const findActiveUserIndex = (groupsArr, topIdxNum) => {
+    for (let iNum = Math.min(topIdxNum, groupsArr.length - 1); iNum >= 0; iNum--) {
+      if (groupsArr[iNum].chats[0].group === "user") {
+        return iNum
+      }
+    }
+    return -1
+  }
 
-    if (signatureStr === dataSignatureStr) {
+  const findGroupIndexByKey = (keyStr, groupsArr) => {
+    for (let iNum = 0; iNum < groupsArr.length; iNum++) {
+      const group = groupsArr[iNum]
+      if (getGroupKey(group) === keyStr) {
+        return iNum
+      }
+      if (group.isTaskProcess) {
+        for (const sub of group.processGroups) {
+          if (sub.chats.some((c) => c.uuid === keyStr)) {
+            return iNum
+          }
+        }
+      } else if (group.chats.some((c) => c.uuid === keyStr)) {
+        return iNum
+      }
+    }
+    return -1
+  }
+
+  const ensureRowsSource = (listIdNum) => {
+    chatData.initChatLists(listIdNum)
+    if (currentListIdNum === listIdNum && rowsSource) {
       return
     }
-
-    const isSwitchedListBool = activeListIdNum !== listIdNum
-    if (isSwitchedListBool || listDataArr.length < lastMessageCountNum) {
-      activeListIdNum = listIdNum
-      ledger.clear()
-      steward.clear()
-      viewport.start = 0
-      viewport.end = -1
-      chatData.getSessionState(listIdNum).isAtBottom = true
-      if (isSwitchedListBool && !chatData.chatLists[listIdNum]) {
-        chatData.initChatLists(listIdNum)
-        chatData.chatLists[listIdNum].pull(0)
-          .then(() => {
-            if (!isDestroyedBool && activeListIdNum === listIdNum) {
-              chatData.getHistoryList(listIdNum)
-              m.redraw()
-            }
-          })
-          .catch(err => console.error("[ChatList] 切换会话拉取失败", err))
-      }
+    if (rowsSource) {
+      rowsSource.destroy()
     }
+    currentListIdNum = listIdNum
+    activeUserIdxNum = -1
+    atBottomBool = true
+    isAwayFromTopBool = false
 
-    lastMessageCountNum = listDataArr.length
-    dataSignatureStr = signatureStr
-
-    const oldAnchorTopNum = steward.anchorIndex < 0 ? 0 : ledger.offsets[steward.anchorIndex]
-    ledger.load(listDataArr)
-    steward.anchorIndex = steward.anchorFlat < 0 ? -1 : ledger.indexAtFlat(steward.anchorFlat)
-
-    if (steward.anchorIndex >= 0 && listDom) {
-      const deltaNum = ledger.offsets[steward.anchorIndex] - oldAnchorTopNum
-      if (Math.abs(deltaNum) >= 0.5) {
-        listDom.scrollTop += deltaNum
+    rowsSource = createRowsSource({
+      groupIdStr: `chatList_${listIdNum}`,
+      getRowsFn: () => chatData.chatLists[listIdNum],
+      getRawListFn: () => chatData.computedLists[listIdNum] || chatData.list,
+      transformFn: buildChatGroups,
+      isPlaceholderFn: (group) => Boolean(group.chats[0].isPlaceholder),
+      getPageIndexFn: (group) => (group.chats[0].pageIndex !== undefined ? group.chats[0].pageIndex : -1),
+      getItemFlatRangeFn: getGroupFlatRange,
+      onAfterPullFn: () => {
+        if (!destroyedBool) {
+          chatData.getHistoryList(listIdNum)
+        }
       }
-      steward.pos = listDom.scrollTop
-      steward.written = listDom.scrollTop
+    })
+  }
+
+  const pullLatestAndScrollBottom = async (listIdNum, groupIdStr) => {
+    const session = chatData.getSessionState(listIdNum)
+    session.unreadCount = 0
+    await rowsSource.pullLatest()
+    if (!destroyedBool && currentListIdNum === listIdNum) {
+      chatData.getHistoryList(listIdNum)
+      scrollBoxData.scrollToBottom(groupIdStr)
     }
-    viewport.recompute(steward.pos)
   }
 
   return {
     async oninit({ attrs }) {
-      isDestroyedBool = false
-      resizeObserver = new ResizeObserver(() => {
-        if (!listDom || isDestroyedBool) {
-          return
-        }
-        const oldHeightNum = viewport.height
-        const oldWidthNum = viewport.width
-        viewport.height = listDom.clientHeight
-        viewport.width = listDom.clientWidth
-        viewport.sticky = headerDom ? headerDom.offsetHeight : 0
-        const heightsChangedBool = steward.measure()
-        const oldTopPadNum = viewport.topPad
-        const oldBottomPadNum = viewport.bottomPad
-        viewport.padsOnly()
-
-        if (viewport.height !== oldHeightNum) {
-          viewport.recompute(steward.pos)
-        }
-        if (heightsChangedBool) {
-          steward.regulate(true)
-        }
-        const compactChangedBool = (viewport.width > 0 && viewport.width < COMPACT_WIDTH) !== (oldWidthNum > 0 && oldWidthNum < COMPACT_WIDTH)
-        if (compactChangedBool || viewport.topPad !== oldTopPadNum || viewport.bottomPad !== oldBottomPadNum) {
-          m.redraw()
-        }
-      })
-
-      activeListIdNum = attrs.chatList.id
-      try {
-        chatData.initChatLists(activeListIdNum)
-        await chatData.chatLists[activeListIdNum].pull(0)
-        if (!isDestroyedBool) {
-          chatData.getHistoryList(activeListIdNum)
-          m.redraw()
-        }
-      } catch (err) {
-        console.error("[ChatList] 初始化拉取失败", err)
+      destroyedBool = false
+      const listIdNum = attrs.chatList.id
+      ensureRowsSource(listIdNum)
+      await rowsSource.pullLatest()
+      if (!destroyedBool) {
+        chatData.getHistoryList(listIdNum)
+        m.redraw()
       }
     },
 
     onremove() {
-      isDestroyedBool = true
-      if (resizeObserver) {
-        resizeObserver.disconnect()
-        resizeObserver = null
+      destroyedBool = true
+      clearTimeout(stateRedrawTimerNum)
+      stateRedrawTimerNum = 0
+      if (rowsSource) {
+        rowsSource.destroy()
+        rowsSource = null
       }
-      steward.clearTimers()
-      steward.clear()
-      ledger.clear()
-      listDom = null
-      headerDom = null
-      sentinelDom = null
+      scrollBarConfig.destroy()
     },
 
     view({ attrs }) {
-      const chatList = attrs.chatList
-      const listIdNum = chatList.id
+      const listIdNum = attrs.chatList.id
+      const groupIdStr = `chatList_${listIdNum}`
+      const switchedListBool = currentListIdNum >= 0 && currentListIdNum !== listIdNum
+      ensureRowsSource(listIdNum)
+
+      if (switchedListBool && !chatData.computedLists[listIdNum]) {
+        rowsSource.pullLatest().then(() => {
+          if (!destroyedBool && currentListIdNum === listIdNum) {
+            chatData.getHistoryList(listIdNum)
+            m.redraw()
+          }
+        }).catch((err) => console.error("[ChatList] 切换会话拉取失败", err))
+      }
+
+      const groupsArr = rowsSource.getItems()
       const session = chatData.getSessionState(listIdNum)
+      const isCompactBool = Boolean(window.Mob) || (viewportWNum > 0 && viewportWNum < COMPACT_WIDTH)
+      const isReplyingBool = Boolean(attrs.chatList.replying)
+      const confirmCmdsArr = Array.isArray(attrs.chatList.confirmCmds) ? attrs.chatList.confirmCmds : []
+      const pendingConfirmsArr = confirmCmdsArr.filter((cmd) => cmd.confirm === "pending")
 
-      viewport.sticky = headerDom ? headerDom.offsetHeight : 0
-      viewport.height = listDom ? listDom.clientHeight : 0
-      viewport.width = listDom ? listDom.clientWidth : 0
-      const isCompactBool = Boolean(window.Mob) || (viewport.width > 0 && viewport.width < COMPACT_WIDTH)
-
-      syncData(chatList)
-      viewport.recompute(steward.pos)
-
-      viewport.activeUser = ledger.userIndexAt(Math.max(0, steward.pos - viewport.sticky))
-      const activeUserChat = viewport.activeUser < 0 ? null : ledger.groups[viewport.activeUser].chats[0]
-
-      const renderActiveUserPill = () => activeUserChat
-        ? m(
-          IconTag,
-          {
-            iconName: "Message",
-            isBtn: true,
-            bgColor: "transparent",
-            fgColor: getColor("消息列表前景"),
-            iconConfig: { size: `${getSize(5)}rem` },
-            styleExt: {
-              pointerEvents: "auto",
-              width: "fit-content",
-              maxWidth: isCompactBool ? "100%" : `${getSize(50)}rem`,
-              minWidth: 0,
-              margin: 0,
-              background: "transparent",
-              border: "none",
-              boxShadow: "none",
-              color: getColor("消息列表前景"),
-              fontSize: `${getSize(4)}rem`,
-              display: "flex",
-              alignItems: "center",
-              gap: `${getSize(1)}rem`,
-              cursor: "pointer",
-              textAlign: "left"
-            },
-            ext: {
-              title: trs("通用/点击跳转", { cn: "点击跳转至该消息", en: "Click to jump to this message" }),
-              onclick() {
-                if (!listDom) {
-                  return
-                }
-                session.isAtBottom = false
-                listDom.scrollTo({
-                  top: Math.max(0, ledger.offsets[viewport.activeUser] + viewport.sticky - 50),
-                  behavior: "auto"
-                })
+      return m("", {
+        style: {
+          flex: 1,
+          borderRadius: `${getSize(8)}rem`,
+          position: "relative",
+          height: "100%",
+          overflow: "hidden"
+        }
+      }, [
+        m(ScrollBox, {
+          groupId: groupIdStr,
+          items: groupsArr,
+          thumbTotalCount: chatData.chatLists[listIdNum] && chatData.chatLists[listIdNum].allCount
+            ? chatData.chatLists[listIdNum].allCount
+            : groupsArr.length,
+          initialPosition: "bottom",
+          stickyTopPx: stickyTopPxNum,
+          getKey: getGroupKey,
+          findIndexByKey: findGroupIndexByKey,
+          onResolveKey: async (keyStr) => {
+            try {
+              const chatRows = chatData.chatLists[listIdNum]
+              if (!chatRows || !rowsSource) {
+                return null
               }
+              const locateObj = await chatRows.getOffsetByUuid(keyStr)
+              if (destroyedBool || currentListIdNum !== listIdNum || !locateObj.foundBool) {
+                return null
+              }
+              await rowsSource.pullPage(locateObj.pageIndexNum)
+              if (destroyedBool || currentListIdNum !== listIdNum) {
+                return null
+              }
+              let nextGroupsArr = rowsSource.getItems()
+              if (findGroupIndexByKey(keyStr, nextGroupsArr) >= 0) {
+                return nextGroupsArr
+              }
+              // 并发新增或删除导致目标刚好跨页边界时，补查相邻页一次
+              const totalPagesNum = chatRows.getNumberOfPages()
+              const neighborPagesArr = [
+                locateObj.pageIndexNum + 1,
+                locateObj.pageIndexNum - 1
+              ]
+              for (const neighborPageNum of neighborPagesArr) {
+                if (neighborPageNum < 0 || neighborPageNum >= totalPagesNum) {
+                  continue
+                }
+                await rowsSource.pullPage(neighborPageNum)
+                if (destroyedBool || currentListIdNum !== listIdNum) {
+                  return null
+                }
+                nextGroupsArr = rowsSource.getItems()
+                if (findGroupIndexByKey(keyStr, nextGroupsArr) >= 0) {
+                  return nextGroupsArr
+                }
+              }
+              return null
+            } catch (err) {
+              console.error("[ChatList] 按 uuid 跨页定位失败:", err)
+              return null
             }
           },
-          [
-            m(
-              "span",
-              {
-                style: {
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  flex: 1,
-                  minWidth: 0
-                }
-              },
-              activeUserChat.content
-                ? (activeUserChat.content.length > 100 ? activeUserChat.content.slice(0, 100) + "..." : activeUserChat.content)
-                : ""
-            )
-          ]
-        )
-        : null
-
-      return m(
-        "",
-        {
-          style: {
-            flex: 1,
-            borderRadius: `${getSize(8)}rem`,
-            //background: getColor("消息列表背景") + "99",
-            //border: `${getSize(0.25)}rem solid ${getColor("main").back}`,
-            position: "relative",
-            height: "100%",
-            overflow: "hidden"
-          }
-        },
-        [
-          m(
-            "style",
-            `
-              .chatList::-webkit-scrollbar {
-                width: 0;
-                height: 0;
-              }
-            `
-          ),
-
-          m(
-            ".chatList",
-            {
-              "data-list-id": listIdNum,
-              style: {
-                height: "100%",
-                width: "100%",
-                overflowY: "auto",
-                overflowAnchor: "none"
-              },
-              async onscroll(e) {
-                e.redraw = false
-                const dom = e.target
-                const oldScrollTopNum = steward.pos
-                const oldIsAtBottomBool = session.isAtBottom
-                steward.pos = dom.scrollTop
-
-                if (Math.abs(steward.pos - steward.written) > 1) {
-                  if (steward.pos < oldScrollTopNum - 1) {
-                    session.isAtBottom = false
-                  } else if (chatData.checkDomScrollAtBottom(listIdNum)) {
-                    session.isAtBottom = true
-                  }
-                  steward.lastUserAt = Date.now()
-                  clearTimeout(steward.settleTimer)
-                  steward.settleTimer = setTimeout(() => {
-                    if (isDestroyedBool) {
-                      return
-                    }
-                    viewport.recompute(steward.pos)
-                    steward.sample()
-                    m.redraw()
-                  }, SETTLE_MS)
-                  steward.sample()
-
-                  if (session.isAtBottom && session.unreadCount > 0) {
-                    session.unreadCount = 0
-                    try {
-                      await chatData.chatLists[listIdNum].pull(0)
-                      if (!isDestroyedBool) {
-                        chatData.getHistoryList(listIdNum)
-                        m.redraw()
-                        chatData.scrollChatListTobottom(listIdNum)
-                      }
-                    } catch (err) {
-                      console.error("[ChatList] 回到底部补拉最新失败", err)
-                    }
-                  }
-                }
-
-                const oldStartNum = viewport.start
-                const oldEndNum = viewport.end
-                viewport.recompute(steward.pos)
-                const nextActiveUserNum = ledger.userIndexAt(Math.max(0, steward.pos - viewport.sticky))
-                if (
-                  viewport.start !== oldStartNum
-                  || viewport.end !== oldEndNum
-                  || (steward.pos > 200) !== (oldScrollTopNum > 200)
-                  || nextActiveUserNum !== viewport.activeUser
-                  || session.isAtBottom !== oldIsAtBottomBool
-                ) {
+          scrollbar: scrollBarConfig,
+          collectProtectedPages: (rows, curGroupsArr, startNum, endNum, protectedSet) => {
+            if (rowsSource) {
+              rowsSource.collectRangePages(rows, curGroupsArr, startNum, endNum, protectedSet)
+            }
+          },
+          onUserScroll: () => {
+            if (rowsSource) {
+              rowsSource.clearFailedPages()
+            }
+          },
+          onRangeChange: (startNum, endNum, canEvictBool) => {
+            if (rowsSource) {
+              rowsSource.scheduleRangeLoad(groupsArr, startNum, endNum, canEvictBool)
+            }
+          },
+          async onAtBottomChange(nextAtBottomBool) {
+            atBottomBool = nextAtBottomBool
+            chatData.getSessionState(listIdNum).isAtBottom = scrollBoxData.isAnyAtBottom(groupIdStr)
+            if (nextAtBottomBool && session.unreadCount > 0) {
+              await pullLatestAndScrollBottom(listIdNum, groupIdStr)
+            }
+            m.redraw()
+          },
+          onScrollStateChange(stateObj) {
+            const nextActiveUserNum = findActiveUserIndex(groupsArr, stateObj.topIdxNum)
+            const urgentRedrawBool = stateObj.atBottomBool !== atBottomBool
+              || (stateObj.viewportWNum < COMPACT_WIDTH) !== (viewportWNum < COMPACT_WIDTH)
+            const mildRedrawBool = nextActiveUserNum !== activeUserIdxNum
+              || stateObj.isAwayFromTopBool !== isAwayFromTopBool
+            activeUserIdxNum = nextActiveUserNum
+            isAwayFromTopBool = stateObj.isAwayFromTopBool
+            atBottomBool = stateObj.atBottomBool
+            viewportWNum = stateObj.viewportWNum
+            if (urgentRedrawBool) {
+              clearTimeout(stateRedrawTimerNum)
+              stateRedrawTimerNum = 0
+              m.redraw()
+            } else if (mildRedrawBool && !stateRedrawTimerNum) {
+              stateRedrawTimerNum = setTimeout(() => {
+                stateRedrawTimerNum = 0
+                if (!destroyedBool) {
                   m.redraw()
                 }
-                viewport.activeUser = nextActiveUserNum
-              },
-              oncreate(v) {
-                listDom = v.dom
-                viewport.height = v.dom.clientHeight
-                viewport.width = v.dom.clientWidth
-                steward.pos = v.dom.scrollTop
-                session.chatListDom = v.dom
-                resizeObserver.observe(v.dom)
-                scheduleLoadPages()
-                steward.initTimer1 = setTimeout(() => {
-                  if (isDestroyedBool || !listDom) {
-                    return
-                  }
-                  listDom.scrollTop = listDom.scrollHeight
-                  steward.pos = listDom.scrollTop
-                  steward.written = listDom.scrollTop
-                  steward.initTimer2 = setTimeout(() => {
-                    if (isDestroyedBool || !listDom) {
-                      return
-                    }
-                    listDom.scrollTop = listDom.scrollHeight
-                    steward.pos = listDom.scrollTop
-                    steward.written = listDom.scrollTop
-                    viewport.recompute(steward.pos)
-                    steward.sample()
-                    m.redraw()
-                  }, 100)
-                }, 0)
-              },
-              onupdate(v) {
-                listDom = v.dom
-                session.chatListDom = v.dom
-                const beforeStartNum = viewport.start
-                const beforeEndNum = viewport.end
-                steward.regulate()
-                if (viewport.start !== beforeStartNum || viewport.end !== beforeEndNum) {
-                  m.redraw()
-                }
-                scheduleLoadPages()
-              },
-              onremove() {
-                if (listDom && resizeObserver) {
-                  resizeObserver.unobserve(listDom)
-                }
-                if (chatData.getSessionState(listIdNum).chatListDom === listDom) {
-                  chatData.getSessionState(listIdNum).chatListDom = null
-                }
-              }
-            },
-            [
-              // 顶部渐变淡出蒙层
-              m(
-                "",
-                {
-                  style: {
-                    position: "sticky",
-                    top: `${getSize(0)}rem`,
-                    left: `${getSize(0)}rem`,
-                    width: "100%",
-                    height: `${getSize(24)}rem`,
-                    marginBottom: `-${getSize(24)}rem`,
-                    background: `linear-gradient(to bottom, ${getColor("消息列表背景")} 0%, ${getColor("消息列表背景")}cc 45%, ${getColor("消息列表背景")}00 100%)`,
-                    WebkitMaskImage: `linear-gradient(to right, transparent 0%, #000 ${getSize(6)}rem, #000 calc(100% - ${getSize(6)}rem), transparent 100%)`,
-                    maskImage: `linear-gradient(to right, transparent 0%, #000 ${getSize(6)}rem, #000 calc(100% - ${getSize(6)}rem), transparent 100%)`,
-                    pointerEvents: "none",
-                    zIndex: 5
-                  }
-                }
-              ),
-
-              // 顶部起始留白：防止翻到最顶时首条消息被悬浮顶栏遮挡
-              m(
-                "",
-                {
-                  style: {
-                    height: `${getSize(10)}rem`,
-                    overflowAnchor: "none"
-                  }
-                }
-              ),
-
-              // 消息流：顶部占位条 + 渲染窗口 + 末尾哨兵 + 底部占位条
-              m(
-                "",
-                [
-                  m(
-                    "",
-                    {
-                      style: {
-                        height: `${viewport.topPad}px`,
-                        overflowAnchor: "none"
-                      },
-                      oncreate(v) {
-                        if (resizeObserver) {
-                          resizeObserver.observe(v.dom)
-                        }
-                      },
-                      onremove(v) {
-                        if (v.dom && resizeObserver) {
-                          resizeObserver.unobserve(v.dom)
-                        }
-                      }
-                    }
-                  ),
-
-                  m(
-                    "",
-                    [
-                      ...ledger.groups.slice(viewport.start, viewport.end + 1).map((group, offsetInViewNum) => {
-                        const keyStr = getGroupKey(group)
-                        let childrenArr = group.chats.map(chat => m(ChatItem, {
-                          key: chat.uuid,
-                          chat,
-                          listId: attrs.listId
-                        }))
-                        if (group.isTaskProcess) {
-                          childrenArr = [
-                            m(TaskProcessGroup, {
-                              groups: group.processGroups,
-                              listId: attrs.listId,
-                              isReplying: Boolean(chatList.replying) && viewport.start + offsetInViewNum === ledger.latestProcess
-                            })
-                          ]
-                        } else if (group.toolCallGroupId) {
-                          childrenArr = [
-                            m(ToolCallGroup, {
-                              key: group.toolCallGroupId,
-                              chats: group.chats
-                            })
-                          ]
-                        } else if (group.chats[0].isPlaceholder) {
-                          childrenArr = [
-                            m(
-                              "",
-                              {
-                                style: {
-                                  position: "relative",
-                                  height: `${ESTIMATED_HEIGHT}px`,
-                                  overflowAnchor: "none"
-                                }
-                              },
-                              m(
-                                "span",
-                                {
-                                  style: {
-                                    position: "absolute",
-                                    left: "50%",
-                                    top: "50%",
-                                    transform: "translate(-50%, -50%)",
-                                    whiteSpace: "nowrap",
-                                    background: getColor("gray_3").back,
-                                    color: getColor("gray_3").front,
-                                    padding: `${getSize(1)}rem ${getSize(3)}rem`,
-                                    borderRadius: `${getSize(8)}rem`,
-                                    fontSize: `${getSize(3)}rem`,
-                                    animation: "pulse 1.5s infinite"
-                                  }
-                                },
-                                trs("通用/加载中", { cn: "加载中...", en: "Loading..." })
-                              )
-                            )
-                          ]
-                        }
-                        return m(
-                          "",
-                          {
-                            key: keyStr,
-                            "data-id": keyStr,
-                            oncreate({ dom }) {
-                              steward.doms[keyStr] = dom
-                              if (resizeObserver) {
-                                resizeObserver.observe(dom)
-                              }
-                            },
-                            onremove({ dom }) {
-                              if (steward.doms[keyStr] === dom) {
-                                delete steward.doms[keyStr]
-                              }
-                              if (resizeObserver) {
-                                resizeObserver.unobserve(dom)
-                              }
-                            }
-                          },
-                          childrenArr
-                        )
-                      }),
-
-                      // 末尾哨兵：保证最后一项也能通过相邻兄弟 offsetTop 差测得含间距高度
-                      m(
-                        "",
-                        {
-                          key: "__sentinel__",
-                          style: {
-                            height: SENTINEL_HEIGHT,
-                            overflowAnchor: "none"
-                          },
-                          oncreate(v) {
-                            sentinelDom = v.dom
-                            if (resizeObserver) {
-                              resizeObserver.observe(v.dom)
-                            }
-                          },
-                          onremove(v) {
-                            if (v.dom && resizeObserver) {
-                              resizeObserver.unobserve(v.dom)
-                            }
-                            if (sentinelDom === v.dom) {
-                              sentinelDom = null
-                            }
-                          }
-                        }
-                      )
-                    ]
-                  ),
-
-                  m(
-                    "",
-                    {
-                      style: {
-                        height: `${viewport.bottomPad}px`,
-                        overflowAnchor: "none"
-                      },
-                      oncreate(v) {
-                        if (resizeObserver) {
-                          resizeObserver.observe(v.dom)
-                        }
-                      },
-                      onremove(v) {
-                        if (v.dom && resizeObserver) {
-                          resizeObserver.unobserve(v.dom)
-                        }
-                      }
-                    }
-                  )
-                ]
-              ),
-
-              // 尾部常驻节点：流式回复气泡
-              chatList.replying
-                ? m(ChatItem, {
-                  chat: {
-                    group: "preparing",
-                    content: chatList.streamDisplayContent || chatList.streamChunks,
-                    reasoning: chatList.streamReasoningChunks,
-                    timestamp: Date.now()
-                  },
-                  listId: attrs.listId,
-                  oncreate(v) {
-                    if (resizeObserver) {
-                      resizeObserver.observe(v.dom)
-                    }
-                  },
-                  onremove(v) {
-                    if (v.dom && resizeObserver) {
-                      resizeObserver.unobserve(v.dom)
-                    }
-                  }
-                })
-                : null,
-
-              // 尾部常驻节点：待确认审批框
-              chatList.confirmCmds
-                ? chatList.confirmCmds
-                  .filter(confirmCmd => confirmCmd.confirm === "pending")
-                  .map(confirmCmd => m(ChatConfirm, {
-                    confirmCmd,
-                    chatList,
-                    oncreate(v) {
-                      if (resizeObserver) {
-                        resizeObserver.observe(v.dom)
-                      }
-                    },
-                    onremove(v) {
-                      if (v.dom && resizeObserver) {
-                        resizeObserver.unobserve(v.dom)
-                      }
-                    }
-                  }))
-                : null
-            ]
-          ),
-
-          // 顶部统一悬浮栏（空白处穿透点击，滚动时覆盖下方消息，桌面单行 / 移动端双行自适应）
-          m(
-            "",
-            {
-              style: {
-                position: "absolute",
-                top: `${getSize(0)}rem`,
-                left: `${getSize(0)}rem`,
-                right: `${getSize(0)}rem`,
-                zIndex: 20,
-                pointerEvents: "none",
-                padding: `${getSize(2)}rem`,
-                display: "flex",
-                flexDirection: "column",
-                gap: `${getSize(1)}rem`
-              },
-              oncreate(v) {
-                headerDom = v.dom
-                if (resizeObserver) {
-                  resizeObserver.observe(v.dom)
-                }
-              },
-              onremove(v) {
-                if (v.dom && resizeObserver) {
-                  resizeObserver.unobserve(v.dom)
-                }
-                if (headerDom === v.dom) {
-                  headerDom = null
-                }
-              }
-            },
-            [
-              m(
-                "",
-                {
-                  style: {
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "stretch",
-                    gap: `${getSize(1)}rem`,
-                    minWidth: 0
-                  }
-                },
-                [
-                  // 第一行：主/子会话图标 + 悬浮提问气泡
-                  m(
-                    "",
-                    {
-                      style: isCompactBool
-                        ? {
-                          display: "flex",
-                          alignItems: "center",
-                          gap: `${getSize(2)}rem`,
-                          minWidth: 0
-                        }
-                        : {
-                          display: "grid",
-                          gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)",
-                          alignItems: "center",
-                          minWidth: 0
-                        }
-                    },
-                    [
-                  // 左侧主/子会话图标按钮（主会话为正圆列表按钮；子会话为外层胶囊包裹正圆返回按钮 + 会话编号）
-                  m(
-                    "",
-                    {
-                      style: {
-                        display: "flex",
-                        alignItems: "center",
-                        flexShrink: 0
-                      }
-                    },
-                    listIdNum === 0
-                      ? m(
-                          Box,
-                          {
-                            isBtn: true,
-                            style: {
-                              pointerEvents: "auto",
-                              flexShrink: 0,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              width: `${getSize(11)}rem`,
-                              height: `${getSize(11)}rem`,
-                              background: getColor("main").back,
-                              color: getColor("main").front,
-                              padding: 0,
-                              margin: 0,
-                              borderRadius: "50%",
-                              boxShadow: `0 ${getSize(0.25)}rem ${getSize(1)}rem rgba(0,0,0,0.08)`
-                            },
-                            ext: {
-                              title: trs("通用/消息列表", { cn: "消息列表", en: "Message List" })
-                            },
-                            async onclick() {
-                              const hostListIdNum = attrs.listId
-                              chatData.getSessionState(hostListIdNum).lockedListId = null
-                              try {
-                                await settingData.fnCall("updateListConfig", [hostListIdNum, { lockedListId: null }])
-                              } catch (err) {
-                                console.error("[ChatList] 取消锁定子会话失败", err)
-                              }
-                              m.redraw()
-                            }
-                          },
-                          m(
-                            "span",
-                            {
-                              style: {
-                                display: "flex",
-                                alignItems: "center"
-                              }
-                            },
-                            m.trust(window.iconPark.getIcon(
-                              "ListTwo",
-                              {
-                                fill: getColor("main").front,
-                                size: `${getSize(5)}rem`
-                              }
-                            ))
-                          )
-                        )
-                      : m(
-                          "",
-                          {
-                            style: {
-                              pointerEvents: "auto",
-                              flexShrink: 0,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: `${getSize(1)}rem`,
-                              padding: `${getSize(1)}rem`,
-                              borderRadius: `${getSize(8)}rem`,
-                              background: getColor("gray_3").back,
-                              color: getColor("gray_3").front,
-                              boxShadow: `0 ${getSize(0.25)}rem ${getSize(1)}rem rgba(0,0,0,0.08)`
-                            }
-                          },
-                          [
-                            m(
-                              Box,
-                              {
-                                isBtn: true,
-                                style: {
-                                  flexShrink: 0,
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  width: `${getSize(9)}rem`,
-                                  height: `${getSize(9)}rem`,
-                                  background: getColor("main").back,
-                                  color: getColor("main").front,
-                                  padding: 0,
-                                  margin: 0,
-                                  borderRadius: "50%"
-                                },
-                                ext: {
-                                  title: `${trs("通用/返回上一级", { cn: "返回上一级", en: "Back to Parent" })}(${trs("通用/子会话", { cn: "子会话", en: "Sub Session" })} ${listIdNum})`
-                                },
-                                async onclick() {
-                                  const hostListIdNum = attrs.listId
-                                  chatData.getSessionState(hostListIdNum).lockedListId = null
-                                  try {
-                                    await settingData.fnCall("updateListConfig", [hostListIdNum, { lockedListId: null }])
-                                  } catch (err) {
-                                    console.error("[ChatList] 取消锁定子会话失败", err)
-                                  }
-                                  m.redraw()
-                                }
-                              },
-                              m(
-                                "span",
-                                {
-                                  style: {
-                                    display: "flex",
-                                    alignItems: "center"
-                                  }
-                                },
-                                m.trust(window.iconPark.getIcon(
-                                  "Return",
-                                  {
-                                    fill: getColor("main").front,
-                                    size: `${getSize(5)}rem`
-                                  }
-                                ))
-                              )
-                            ),
-                            m(
-                              "span",
-                              {
-                                style: {
-                                  paddingRight: `${getSize(2)}rem`,
-                                  fontSize: `${getSize(3)}rem`,
-                                  whiteSpace: "nowrap"
-                                }
-                              },
-                              `#${listIdNum}`
-                            )
-                          ]
-                        )
-                  ),
-
-                  // 悬浮提问气泡（紧跟图标，窄屏同样显示）
-                  m(
-                    "",
-                    {
-                      style: {
-                        minWidth: 0,
-                        maxWidth: "100%",
-                        display: "flex",
-                        justifyContent: "center"
-                      }
-                    },
-                    renderActiveUserPill()
-                  ),
-                  !isCompactBool
-                    ? m(
-                      "",
-                      {
-                        style: {
-                          minWidth: 0,
-                          display: "flex",
-                          justifyContent: "flex-end"
-                        }
-                      },
-                      m(ChatTasks, { chatList, isCompact: isCompactBool })
-                    )
-                    : null
-                    ]
-                  ),
-
-                  // 窄屏第二行：任务与笔记并排（右对齐）
-                  isCompactBool
-                    ? m(
-                      "",
-                      {
-                        style: {
-                          minWidth: 0,
-                          display: "flex",
-                          justifyContent: "flex-end"
-                        }
-                      },
-                      m(ChatTasks, { chatList, isCompact: isCompactBool })
-                    )
-                    : null
-                ]
-              ),
-
-            ]
-          ),
-
-          // 自绘滚动条（不传回调，数据与状态对象直接传入）
-          m(ChatListScrollBar, {
-            listId: listIdNum,
-            getGroupKey,
-            ledger,
-            steward,
-            viewport,
-            total: chatData.chatLists[listIdNum] ? (chatData.chatLists[listIdNum].allCount || ledger.groups.length) : ledger.groups.length,
-            index: ledger.groups[viewport.start] ? ledger.groups[viewport.start].startIndex : 0,
-            scrollTop: steward.pos,
-            visibleRatio: listDom && listDom.scrollHeight > 0 ? viewport.height / listDom.scrollHeight : 1,
-            maxScrollTop: listDom ? Math.max(0, listDom.scrollHeight - viewport.height) : 0
-          }),
-
-          // 回到底部按钮
-          !session.isAtBottom
-            ? m(
-              "",
-              {
-                style: {
-                  position: "absolute",
-                  bottom: `${getSize(4)}rem`,
-                  right: `${getSize(4)}rem`,
-                  width: `${getSize(8)}rem`,
-                  height: `${getSize(8)}rem`,
-                  borderRadius: `${getSize(8)}rem`,
-                  zIndex: 100,
-                  background: session.unreadCount > 0
-                    ? getColor("yellow_1").back
-                    : getColor("main").back,
-                  color: session.unreadCount > 0
-                    ? getColor("yellow_1").front
-                    : getColor("main").front,
-                  opacity: isHoveredBottomBool ? 1 : 0.85,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  boxShadow: `0 ${getSize(1)}rem ${getSize(4)}rem rgba(0,0,0,0.15)`,
-                  animation: "fadeIn 0.2s ease",
-                  transition: "opacity 0.2s ease"
-                },
-                onmouseenter() {
-                  isHoveredBottomBool = true
-                },
-                onmouseleave() {
-                  isHoveredBottomBool = false
-                },
-                async onclick(e) {
-                  e.stopPropagation()
-                  const hadUnreadBool = session.unreadCount > 0
-                  session.isAtBottom = true
-                  session.unreadCount = 0
-                  isHoveredBottomBool = false
-                  if (hadUnreadBool) {
-                    try {
-                      await chatData.chatLists[listIdNum].pull(0)
-                      if (!isDestroyedBool) {
-                        chatData.getHistoryList(listIdNum)
-                        m.redraw()
-                        chatData.scrollChatListTobottom(listIdNum)
-                      }
-                    } catch (err) {
-                      console.error("[ChatList] 回到底部补拉最新失败", err)
-                    }
-                    return
-                  }
-                  if (listDom) {
-                    chatData.scrollChatListTobottom(listIdNum)
-                  }
-                }
-              },
-              [
-                m.trust(window.iconPark.getIcon("Down", {
-                  size: `${getSize(5)}rem`,
-                  fill: session.unreadCount > 0 ? getColor("yellow_1").front : getColor("main").front
-                })),
-                session.unreadCount > 0
-                  ? m(
-                    "",
-                    {
-                      style: {
-                        position: "absolute",
-                        top: `-${getSize(1)}rem`,
-                        right: `-${getSize(1)}rem`,
-                        background: getColor("red_1").back,
-                        color: getColor("red_1").front,
-                        fontSize: `${getSize(3)}rem`,
-                        padding: `${getSize(0)}rem ${getSize(1)}rem`,
-                        height: `${getSize(4)}rem`,
-                        lineHeight: `${getSize(4)}rem`,
-                        borderRadius: `${getSize(8)}rem`,
-                        boxShadow: `0 ${getSize(0.25)}rem ${getSize(1)}rem rgba(0,0,0,0.08)`,
-                        minWidth: `${getSize(4)}rem`,
-                        textAlign: "center"
-                      }
-                    },
-                    session.unreadCount > 99 ? "99+" : session.unreadCount
-                  )
-                  : null
-              ]
-            )
+              }, 100)
+            }
+          },
+          header: m("", { style: { height: `${getSize(10)}rem` } }),
+          footer: (isReplyingBool || pendingConfirmsArr.length > 0)
+            ? m(ChatListFooter, {
+                chatList: attrs.chatList,
+                listId: attrs.listId,
+                isReplyingBool,
+                pendingConfirmsArr
+              })
             : null,
-
-          // 回到顶部按钮
-          steward.pos > 200
-            ? m(
-              "",
-              {
-                style: {
-                  position: "absolute",
-                  bottom: `${getSize(14)}rem`,
-                  right: `${getSize(4)}rem`,
-                  width: `${getSize(7)}rem`,
-                  height: `${getSize(7)}rem`,
-                  borderRadius: `${getSize(8)}rem`,
-                  zIndex: 100,
-                  background: getColor("gray_3").back,
-                  color: getColor("gray_3").front,
-                  opacity: isHoveredTopBool ? 1 : 0.85,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  boxShadow: `0 ${getSize(1)}rem ${getSize(4)}rem rgba(0,0,0,0.15)`,
-                  animation: "fadeIn 0.2s ease",
-                  transition: "opacity 0.2s ease"
-                },
-                onmouseenter() {
-                  isHoveredTopBool = true
-                },
-                onmouseleave() {
-                  isHoveredTopBool = false
-                },
-                onclick(e) {
-                  e.stopPropagation()
-                  if (!listDom) {
-                    return
-                  }
-                  session.isAtBottom = false
-                  listDom.scrollTop = 0
-                }
-              },
-              [
-                m.trust(window.iconPark.getIcon("Up", {
-                  size: `${getSize(4)}rem`,
-                  fill: getColor("gray_3").front
-                }))
-              ]
-            )
-            : null
-        ]
-      )
+          renderItem: (group) => m(ChatListRow, {
+            group,
+            listId: attrs.listId,
+            chatList: attrs.chatList,
+            isReplyingBool
+          }),
+          overlay: [
+            m(TopFadeMask),
+            m(ChatListHeader, {
+              chatList: attrs.chatList,
+              listId: attrs.listId,
+              activeGroup: activeUserIdxNum >= 0 ? groupsArr[activeUserIdxNum] : null,
+              isCompactBool,
+              onHeightChangeFn: (hNum) => { stickyTopPxNum = hNum },
+              onJumpUserFn: () => scrollBoxData.scrollToIndex(groupIdStr, activeUserIdxNum, stickyTopPxNum + 8)
+            }),
+            m(ChatListFloatBtns, {
+              atBottomBool,
+              isAwayFromTopBool,
+              unreadCountNum: session.unreadCount,
+              onToBottomFn: () => session.unreadCount > 0
+                ? pullLatestAndScrollBottom(listIdNum, groupIdStr)
+                : scrollBoxData.scrollToBottom(groupIdStr),
+              onToTopFn: () => scrollBoxData.scrollToTop(groupIdStr)
+            })
+          ]
+        })
+      ])
     }
   }
 }

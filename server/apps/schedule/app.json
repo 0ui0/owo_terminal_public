@@ -1,0 +1,8 @@
+{
+  "id": "schedule",
+  "name": "计划任务",
+  "description": "按会话列表隔离的定时任务调度器，支持一次性/周期/Cron 调度、会话管理器联动与 AI 留言板",
+  "icon": "icon.svg",
+  "version": "1.0.0",
+  "autoLoadTools": true
+}

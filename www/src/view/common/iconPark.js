@@ -92,7 +92,15 @@ import {
   Success,
   Attention,
   More,
-  Clear
+  Clear,
+  VolumeNotice,
+  VolumeMute,
+  Play,
+  PlayOne,
+  Voice,
+  VoiceOff,
+  Computer,
+  AlarmClock
 } from '/@npm/@icon-park/svg.js';
 
 let iconPark = {
@@ -189,7 +197,15 @@ let iconPark = {
   Success,
   Attention,
   More,
-  Clear
+  Clear,
+  VolumeNotice,
+  VolumeMute,
+  Play,
+  PlayOne,
+  Voice,
+  VoiceOff,
+  Computer,
+  AlarmClock
 };
 
 export default {

@@ -176,6 +176,11 @@ export default {
         return `【已读取图片内容】。由于您当前使用的模型不支持多模态视觉输入，系统已自动将其转化为 ASCII 字符画格式供您参考大致的结构和排版轮廓：\n\n\`\`\`text\n${asciiArtStr}\n\`\`\`\n\n（提示：字符画已丢失所有颜色及高清细节）`
       }
 
+      const sourceLabelStr = targetSourceStr.startsWith("data:") ? "base64图片" : targetSourceStr
+      if (metaData?.callSource === "acpMcp") {
+        return `图片已发送（来源：${sourceLabelStr}），请结合图片内容分析。\n[attachid:${attachIdStr}]`
+      }
+
       if (metaData?.aiAskInstance) {
         const tipAsk = metaData.aiAskInstance.addAsk("系统", "user", `[读取图片] [attachid:${attachIdStr}]`, {
           isSystem: 1,
@@ -194,7 +199,6 @@ export default {
         }
       }
 
-      const sourceLabelStr = targetSourceStr.startsWith("data:") ? "base64图片" : targetSourceStr
       return `图片已发送（来源：${sourceLabelStr}），请结合图片内容分析。`
     } catch (err) {
       console.error("[imageViewerView Error]", err)

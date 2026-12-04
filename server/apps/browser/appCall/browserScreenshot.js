@@ -118,6 +118,10 @@ export default {
         return `【浏览器截图动作执行成功】。由于您当前使用的模型不支持多模态视觉输入，系统已自动将其转化为 ASCII 字符画格式供您参考大致的结构和排版轮廓：\n\n\`\`\`text\n${asciiArt}\n\`\`\`\n\n（提示：字符画已丢失所有颜色及高清细节，若您需要提取网页里的精准文字，请调用其它非截图类的浏览器交互工具）`;
       }
 
+      if (metaData?.callSource === "acpMcp") {
+        return `截图已发送，请结合快照分析。\n[attachid:${attachId}]`
+      }
+
       // 向当前会话队列显式插入附带图片的辅助消息
       if (metaData && metaData.aiAskInstance) {
         const tipAsk = metaData.aiAskInstance.addAsk("系统", "user", `[浏览器快照(ID:${appId})] [attachid:${attachId}]`, {

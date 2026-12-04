@@ -43,9 +43,9 @@
     --purple: #6c6379;
     --purple-fg: #2b0630;
 
-    /* ---------- 默认品牌色指向 ---------- */
-    --main: var(--red);
-    --main-fg: var(--red-fg);
+    /* ---------- 品牌主色（与 core/color.js 的 main 同值） ---------- */
+    --main: #937374;
+    --main-fg: #340101;
 
     /* ---------- 半透明推导与阴影 ---------- */
     --line: color-mix(in srgb, #000 15%, transparent);
@@ -85,6 +85,9 @@
     --blue-fg: #ffffff;
     --purple: #a29bfe;
     --purple-fg: #2d3436;
+
+    --main: #ffdb66;
+    --main-fg: #5f4905;
 
     --line: color-mix(in srgb, #000 12%, transparent);
     --line-soft: color-mix(in srgb, #000 8%, transparent);

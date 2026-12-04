@@ -209,4 +209,42 @@ export default class Rows {
       throw err
     }
   }
+
+  // 倒序分页总数变化后按新偏移重分桶：保留全部满页，丢弃残缺边界页
+  realignPages(prevAllCountNum, freshPageIdxNum) {
+    if (this.order !== "desc" || prevAllCountNum === null || this.allCount === null || this.allCount === prevAllCountNum) {
+      return false
+    }
+    const freshPageArr = this.pages[freshPageIdxNum]
+    const deltaNum = this.allCount - prevAllCountNum
+    const nextPagesArr = []
+
+    if (deltaNum > 0) {
+      const bucketsMap = new Map()
+      Object.keys(this.pages).forEach((keyStr) => {
+        const oldPageNum = Number(keyStr)
+        if (oldPageNum === freshPageIdxNum) return
+        this.pages[oldPageNum].forEach((row, jNum) => {
+          const revIdxNum = oldPageNum * this.limit + jNum + deltaNum
+          if (revIdxNum >= this.allCount) return
+          const pageNum = Math.floor(revIdxNum / this.limit)
+          const bucket = bucketsMap.get(pageNum) || { arr: [], count: 0 }
+          bucket.arr[revIdxNum % this.limit] = row
+          bucket.count++
+          bucketsMap.set(pageNum, bucket)
+        })
+      })
+      bucketsMap.forEach(({ arr, count }, pageNum) => {
+        if (count === Math.min(this.limit, this.allCount - pageNum * this.limit)) {
+          nextPagesArr[pageNum] = arr
+        }
+      })
+    }
+
+    if (freshPageArr && freshPageArr.length > 0) {
+      nextPagesArr[freshPageIdxNum] = freshPageArr
+    }
+    this.pages = nextPagesArr
+    return true
+  }
 }

@@ -50,6 +50,7 @@ export default function (json) {
 
   return {
     tokenCompressSwitch: tokenCompressSwitch,
+    contextWindow: currentTokenConfig.contextWindow,
     toolsMode: toolsMode,
     listId: listId,
     toolAccessMode: chatList.toolAccessMode,

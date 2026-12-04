@@ -3,7 +3,6 @@ import Box from "./box.js"
 import Notice from "./notice.js"
 import commonData from "./commonData.js"
 import { trs } from "./i18n.js"
-import aiContext from "../titleMenu/aiContext.js"
 import getColor from "./getColor.js"
 import getSize from "./getSize.js"
 import chatData from "../chat/chatData.js"
@@ -96,16 +95,6 @@ export default () => {
             {
               name: trs("菜单栏/操作/另存为"),
               onclick: () => { v.attrs.delete(); handleAction("save", true) }
-            },
-            {
-              name: trs("菜单栏/操作/查看模型上下文", { cn: "查看模型上下文", en: "View Model Context" }),
-              onclick: () => {
-                v.attrs.delete()
-                Notice.launch({
-                  tip: trs("菜单栏/操作/模型请求上下文(动态视图)", { cn: "模型请求上下文 (动态视图)", en: "Model Request Context (Dynamic)" }),
-                  content: aiContext
-                })
-              }
             },
             {
               name: trs("菜单栏/操作/聊天轨迹", { cn: "聊天轨迹", en: "Chat Trajectory" }),

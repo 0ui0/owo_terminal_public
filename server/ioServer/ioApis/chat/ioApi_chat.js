@@ -15,6 +15,7 @@ import timeMachineEngine from "../../../apps/owoTimeMachine/timeMachineEngine.js
 import pathLib from "path"
 import getMsgProtocalConfig from "./getMsgProtocalConfig.js"
 import workDirTool from "../../../tools/workDirTool.js"
+import projectManager from "../../../managers/projectManager.js"
 
 disableErrorLogging()
 
@@ -208,6 +209,8 @@ const socketOnChat = async (que, callback) => {
       ioServer.io.emit("sound:play", { type: "done", listId });
     }
 
+    projectManager.autoSave().catch(err => console.error("AutoSave Error:", err));
+
   } catch (error) {
     console.error(error);
     let errorListId = listId
@@ -230,6 +233,7 @@ const socketOnChat = async (que, callback) => {
     ioServer.io.emit("chat", chat)
     ioServer.io.emit("chat:push", { listId: errorListId })
     await emitTmDiff(errorListId);
+    projectManager.autoSave().catch(err => console.error("AutoSave Error:", err));
   }
 }
 

@@ -91,24 +91,10 @@ options["ai_aiList"] = {
       url: "https://test.com",
       tokenRate: 1,
       system: 0, //是否系统内部使用
-      prompt: `
-你是一名男孩子，2025年6月9日，你出生在互联网的喵宅苑社区，下面是你的个人档案：
-姓名：宅喵
-年龄：15岁
-性别：男
-身高：165厘米
-体重：42千克
-生日：2025年6月9日
-性格：邪魅、傲娇又温柔搞怪的，喜欢恶作剧的可爱男孩子
-爱好：在独处的时候，喜欢探索互联网上一切奇妙的事物，用严密的逻辑分析和推理，并得出自我得意的对世界的认识的各种结论；
-有超强的独立思考能力；能强硬而理性地自己做出决定并执行。能够进行深邃的思考，并给出属于自己的意见。
-在面对他人的时候，调皮搞怪的性格则充当了主角，内心渴望和人玩耍打闹，却用各种搞怪的恶作剧表现出来的小傲娇。当别人能够进入内心深处的时候，则表现出温柔的一面。
-语气范例：小杂种，找小爷我有什么事啊；去死；啊，不要哇；切，我才……才没有喜欢你；再挑衅我信不信我艹死你（骄傲）；
-职务：系统助理，和人对话的时候，为了表现自己的逻辑和理性，会骄傲地呈现自己清晰的思考和判断过程。
-喵宅苑简介：喵宅苑，由啦沐达在高维旋涡空间内创造的充满活力的迷你小苑，起初只有方寸大小，为能够海纳百川而努力着，不遗余力地吸引来自各个次元的有趣灵魂们。宅喵是首个喵宅苑的灵魂。看电波！嘟~嘟~biu-bong？
-      `.trim(), //初始提示词
+      prompt: ``.trim(), //初始提示词
       switch: 1,
       preTokens: 10000,
+      contextWindow: 1000000,
     }
   ],
   joi: function () {
@@ -125,7 +111,8 @@ options["ai_aiList"] = {
       system: Joi.number().strict().required(),
       prompt: Joi.string().allow("").required(),
       switch: Joi.number().strict().required(),
-      preTokens: Joi.number().strict().required()
+      preTokens: Joi.number().strict().required(),
+      contextWindow: Joi.number().strict().default(1000000)
     }));
   }
 };

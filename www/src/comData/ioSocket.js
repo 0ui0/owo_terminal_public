@@ -28,8 +28,8 @@ export default {
       if (!window.opener && !m.route.param("winId")) { //只有主窗口需要在刷新后重新唤醒app
         settingData.fnCall("appRestoreGui", []).catch(err => console.error("重建 App 窗口失败:", err))
       }
-      
-      
+
+
     })
 
     this.socket.on("sound:play", (msg) => {
@@ -128,7 +128,7 @@ export default {
         return
       }
       chatList.pages = []
-      await chatList.pull()
+      await chatList.pull(0)
       chatData.getHistoryList(listId)
       chatData.getSessionState(listId).unreadCount = 0
       m.redraw()
@@ -163,7 +163,7 @@ export default {
       // 重新实例化并立即拉取当前激活的列表（默认 0）
       const listId = 0
       chatData.initChatLists(listId)
-      await chatData.chatLists[listId].pull()
+      await chatData.chatLists[listId].pull(0)
       chatData.getHistoryList(listId)
       chatData.getSessionState(listId).unreadCount = 0
       m.redraw()
@@ -183,8 +183,9 @@ export default {
         m.redraw()
         return
       } else {
-        chatList.pages = []
-        await chatList.pull()
+        const prevAllCountNum = chatList.allCount
+        await chatList.pull(0)
+        chatList.realignPages(prevAllCountNum, 0)
         chatData.getHistoryList(listId)
         m.redraw()
         chatData.scrollChatListTobottom(listId)
@@ -210,19 +211,11 @@ export default {
       m.redraw()
     })
 
-    // 导入存档后同步 sessionStates 中的远程关联字段（模型、工作目录、工具模式、思考控制等）
+    // 导入存档后同步 sessionStates 中的远程配置字段
     this.socket.on("sessionState:sync", async () => {
       const lists = comData.data.get()?.chatLists || []
       for (const list of lists) {
-        chatData.initSessionState(list.id, {
-          currentModelId: list.currentModelId,
-          workDirs: list.workDirs || [],
-          toolsMode: list.toolsMode,
-          enableThinking: list.enableThinking,
-          thinkControl: list.thinkControl,
-          thinkStrength: list.thinkStrength,
-          tokenCompressSwitch: list.tokenCompressSwitch
-        })
+        chatData.initSessionState(list.id, { ...list })
         // workDirs 同步后再探测时光机状态（tmStatus 依赖主工作目录）
         await chatData.updateTmStatus(list.id)
       }

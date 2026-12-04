@@ -1,0 +1,9 @@
+{
+  "id": "liveAssistant",
+  "name": "直播助手",
+  "icon": "icon.svg",
+  "description": "抖音与B站直播弹幕实时旁观、去重聚合与AI互动助手（支持内置浏览器联动与B站直连）",
+  "backend": "backend.js",
+  "frontend": "frontend.js",
+  "autoLoadTools": false
+}

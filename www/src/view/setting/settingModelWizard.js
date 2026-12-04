@@ -19,7 +19,8 @@ export const ModelWizardModal = (vnode) => {
     name: defaultProvider.name,
     apiKey: "",
     prompt: "",
-    preTokens: 1000000
+    preTokens: 1000000,
+    contextWindow: 1000000
   }
 
   let submitting = false
@@ -89,7 +90,8 @@ export const ModelWizardModal = (vnode) => {
         tokenRate: 0,
         system: 0,
         switch: 1,
-        preTokens: Number(formData.preTokens) || 1000000
+        preTokens: Number(formData.preTokens) || 1000000,
+        contextWindow: formData.contextWindow
       }
 
       // 统一拉取最新配置数据

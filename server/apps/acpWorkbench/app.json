@@ -1,0 +1,17 @@
+{
+  "id": "acpWorkbench",
+  "name": "ACP 工作台",
+  "icon": "icon.svg",
+  "description": "通用 ACP 智能体工作台与 MCP 宅喵审批桥（复用主系统标准会话、存档数据库与时光机，支持编辑器 Diff 审批与多模态图片）",
+  "window": {
+    "width": 600,
+    "height": 800
+  },
+  "backend": "backend.js",
+  "frontend": "frontend.js",
+  "autoLoadTools": false,
+  "window":{
+    "width":"600",
+    "height":"800"
+  }
+}

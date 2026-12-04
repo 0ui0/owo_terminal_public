@@ -3898,19 +3898,20 @@ export default () => {
                         compositionBeforeSnapshot = null
                         editingTagState = null
                         const cur = getCurrentText()
+                        const activeEdState = getSessionEditorState(listId, cur)
                         const selOffsets = readLiveSelectionOffsets(cur)
                         if (selOffsets) {
-                          edState.cursorStart = selOffsets.start
-                          edState.cursorEnd = selOffsets.end
+                          activeEdState.cursorStart = selOffsets.start
+                          activeEdState.cursorEnd = selOffsets.end
                         }
-                        if (liveRootDom) edState.scrollTop = liveRootDom.scrollTop
+                        if (liveRootDom) activeEdState.scrollTop = liveRootDom.scrollTop
                         syncLiveDom(cur, -1)
                         flushDraftPersist(listId)
                         m.redraw()
                       },
                       onscroll: (e) => {
                         e.redraw = false
-                        edState.scrollTop = e.target.scrollTop
+                        getSessionEditorState(listId, getCurrentText()).scrollTop = e.target.scrollTop
                       },
                       onbeforeinput: (e) => {
                         e.redraw = false
@@ -3964,7 +3965,7 @@ export default () => {
                       onkeydown: (e) => {
                         e.redraw = false
                         if (isInsideAtomicWidget(e.target)) return
-                        handleSharedKeydown(e, attrs)
+                        handleSharedKeydown(e, currentAttrs)
                       },
                       style: {
                         width: "100%",

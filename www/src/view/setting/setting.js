@@ -466,6 +466,7 @@ export default () => {
       price: trs("设置界面/模型列表/价格权重"),
       tokenRate: trs("设置界面/模型列表/消耗倍率"),
       preTokens: trs("设置界面/模型列表/余额"),
+      contextWindow: trs("设置界面/模型列表/上下文窗口", { cn: "上下文窗口 (Tokens)", en: "Context Window (Tokens)" }),
       switch: trs("设置界面/模型列表/启用状态"),
       system: trs("设置界面/模型列表/系统内置")
     }
@@ -767,6 +768,19 @@ export default () => {
                                 }
                               },
                               trs("设置/模型/余额说明", { cn: "允许使用的Token余额，系统会在对话时自动扣除。归零或为负数时模型将不可用。", en: "Allowed token balance. System deducts during chat. Model disabled when zero or negative." })
+                            ) : null,
+
+                          (key === "contextWindow") ?
+                            m("",
+                              {
+                                style: {
+                                  fontSize: "1.2rem",
+                                  color: getColor("gray_4").front,
+                                  opacity: 0.6,
+                                  marginTop: "0.4rem"
+                                }
+                              },
+                              trs("设置/模型/上下文窗口说明", { cn: "模型的最大上下文窗口容量（默认 1000000）。开启上下文压缩时，单次上下文达到该容量的 80% 将提示 AI 整理压缩。", en: "Max context window capacity (default 1000000). When context compression is enabled, AI is prompted to compress at 80% capacity." })
                             ) : null
                         ]
                       )

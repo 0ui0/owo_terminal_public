@@ -49,6 +49,7 @@ export default {
           price: 0,
           tokenRate: 0,
           preTokens: 4000,
+          contextWindow: 1000000,
           switch: 1,
           system: 0
         }

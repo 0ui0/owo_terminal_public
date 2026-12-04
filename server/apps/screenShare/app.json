@@ -1,0 +1,9 @@
+{
+  "id": "screenShare",
+  "name": "共享屏幕",
+  "icon": "icon.svg",
+  "backend": "backend.js",
+  "frontend": "frontend.js",
+  "autoLoadTools": true,
+  "description": "屏幕与窗口共享及区域截图工具，开启共享后允许 AI 按需查看当前屏幕画面"
+}

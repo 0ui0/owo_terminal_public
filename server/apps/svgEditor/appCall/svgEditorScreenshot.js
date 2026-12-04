@@ -98,6 +98,10 @@ export default {
         return `【svgEditor截图动作执行成功】。由于您当前使用的模型不支持多模态视觉输入，系统已自动将其转化为 ASCII 字符画格式供您参考画板布局：\n\n\`\`\`text\n${asciiArt}\n\`\`\`\n\n（提示：字符画已丢失所有颜色及细节，若需操作元素，请继续使用画笔、填充等其它非视觉工具）`
       }
 
+      if (metaData?.callSource === "acpMcp") {
+        return `截图已发送，请结合画布快照分析。\n[attachid:${attachId}]`
+      }
+
       if (metaData && metaData.aiAskInstance) {
         const tipAsk = metaData.aiAskInstance.addAsk("系统", "user", `[画板快照(ID:${appId})] [attachid:${attachId}]`, {
           isSystem: 1,

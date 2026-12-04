@@ -45,7 +45,7 @@ export default {
     try {
       if (action === "click") {
         const res = await appManager.dispatch(targetAppId, "click", { selector })
-        if (res && res.ok) resultMsg = "点击成功"
+        if (res && res.ok) resultMsg = "点击成功（提示：若点击触发了页面跳转或异步刷新，请稍等片刻再读取页面内容观察结果）"
         else resultMsg = `错误：${String(res?.msg || "点击失败")}`
       } else if (action === "type") {
         const res = await appManager.dispatch(targetAppId, "type", { selector, text, pressEnter: value.pressEnter })
